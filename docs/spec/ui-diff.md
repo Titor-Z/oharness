@@ -109,3 +109,5 @@ dsh 现场截图；在此之前以仓库 CSS 为准。
 
 - 「插件 / 自动化任务」两行：属 `ui-scope.md` 删除项，**不渲染**（已确认）。
 | 权限 chip | dsh 把「沙箱模式 × 审批策略」捆成预设，切换写会话事件 | oharness 取会话级 + 事件溯源（`PolicyChange`），但不拆分沙箱与审批两个旋钮 | 无沙箱执行器，拆开没有可执行语义 | TL20261212T025329 |
+| 弹出卡关闭时机 | dsh 的菜单点外部或 Esc 即关 | 模型 chip 与权限 chip 的菜单原先只能再点一次触发器关闭（漏了外部点击监听）；已按 `Select.svelte` 的既有模式补 `pointerdown` + `Escape`，判定用各自根元素的 `contains`，因此点自己的触发器仍交给 `onclick` 翻转 | 已修待验 | TL20261212T030104 |
+| 弹出卡材质 | dsh 的 `--dsw-specific-menu` 在 macOS 是 `rgba(...,0.94)`，因为原生 vibrancy 负责模糊 | WebView 里无原生 vibrancy，用该变量几乎不透明、`backdrop-filter` 看不出效果。新增语义 token `--color-glass-surface`（映射 `--dsw-menu-surface-fill`，亮 0.7 / 暗 0.64），并补 0.5px 发丝描边与 `-webkit-backdrop-filter`；左栏工作区菜单、会话菜单、模型菜单、权限菜单、`Select` 菜单统一换用 | 已修待验 | TL20261212T030104 |

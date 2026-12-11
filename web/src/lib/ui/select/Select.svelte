@@ -141,9 +141,11 @@
     overflow-y: auto;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    background: var(--dsw-specific-menu);
+    border: 0.5px solid var(--dsw-alias-border-l1);
+    background: var(--color-glass-surface);
     backdrop-filter: var(--dsw-menu-backdrop-filter);
-    --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+    -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter);
+    --dsw-elevation-stroke-color: transparent;
     box-shadow: var(--dsw-elevation-prominent);
   }
 

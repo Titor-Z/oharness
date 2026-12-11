@@ -32,8 +32,38 @@
 
   /** 权限菜单是否展开。 */
   let policyOpen = $state(false);
+  /** 模型菜单是否展开。 */
+  let menuOpen = $state(false);
+  /** 权限 chip 的根元素；用于判定点击是否落在菜单外。 */
+  let policyRoot: HTMLDivElement | undefined = $state();
+  /** 模型 chip 的根元素；用于判定点击是否落在菜单外。 */
+  let modelRoot: HTMLDivElement | undefined = $state();
   /** 待确认的「完全权限」；非空时显示二次确认。 */
   let pendingFullAccess = $state(false);
+
+  /**
+   * 两个菜单共用一个外部点击处理器：任一菜单展开时监听 `pointerdown` 与 `keydown`。
+   * 判定用各自的根元素包含关系，因此点自己的触发器不会被当成外部点击（交给 onclick 翻转）。
+   */
+  $effect(() => {
+    if (!policyOpen && !menuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (policyOpen && policyRoot?.contains(target) !== true) policyOpen = false;
+      if (menuOpen && modelRoot?.contains(target) !== true) menuOpen = false;
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      policyOpen = false;
+      menuOpen = false;
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  });
 
   /** 当前会话；与模型 chip 同一套查找顺序。 */
   const currentSession = $derived(
@@ -81,8 +111,6 @@
 
   let draft = $state("");
   let editor = $state<HTMLTextAreaElement | null>(null);
-  /** 模型菜单是否展开。 */
-  let menuOpen = $state(false);
 
   onMount(() => {
     void models.load();
@@ -165,7 +193,7 @@
       >
         <Icon glyph="plus-outline" weight="medium" size={14} />
       </button>
-      <div class="relative">
+      <div class="relative" bind:this={policyRoot}>
         <button
           type="button"
           class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover"
@@ -199,7 +227,7 @@
     </div>
 
     <div class="flex min-w-0 items-center gap-2">
-      <div class="relative">
+      <div class="relative" bind:this={modelRoot}>
         <button
           type="button"
           class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover"
@@ -260,8 +288,10 @@
     min-width: 260px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    background: var(--dsw-specific-menu);
+    border: 0.5px solid var(--dsw-alias-border-l2);
+    background: var(--color-glass-surface);
     backdrop-filter: var(--dsw-menu-backdrop-filter);
+    -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

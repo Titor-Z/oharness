@@ -493,8 +493,11 @@
     min-width: 168px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    background: var(--dsw-specific-menu);
+    /* 玻璃拟态：半透明底 + 模糊 + 发丝描边，替代 dsh 在 macOS 靠原生 vibrancy 的写法。 */
+    border: 0.5px solid var(--dsw-alias-border-l2);
+    background: var(--color-glass-surface);
     backdrop-filter: var(--dsw-menu-backdrop-filter);
+    -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

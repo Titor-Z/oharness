@@ -344,7 +344,7 @@
     }
   }
 
-  /* 菜单卡：与 Select.svelte 的菜单同材质。 */
+  /* 菜单卡：与 Select.svelte 的菜单同材质（半透明玻璃底 + 模糊 + 发丝描边）。 */
   .menu {
     position: absolute;
     top: calc(100% - 2px);
@@ -356,8 +356,10 @@
     min-width: 168px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    background: var(--dsw-specific-menu);
+    border: 0.5px solid var(--dsw-alias-border-l2);
+    background: var(--color-glass-surface);
     backdrop-filter: var(--dsw-menu-backdrop-filter);
+    -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter);
     box-shadow: var(--dsw-elevation-prominent);
   }
 
