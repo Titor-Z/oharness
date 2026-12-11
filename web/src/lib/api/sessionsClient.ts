@@ -1,0 +1,214 @@
+import { request } from "@/lib/api/bridge";
+
+/**
+ * 会话接口客户端。
+ *
+ * 契约以仓库内 Rust 侧为准：`crates/oharness-core/src/session_meta.rs`（摘要，camelCase）
+ * 与 `crates/oharness-serve/src/sessions_api.rs`（列表与读取）。
+ */
+
+/** 累计用量。字段名与 `event.rs` 的 `Usage` 一致（`cacheRead` / `cacheWrite` 有显式 rename）。 */
+export interface SessionUsage {
+  /** 未命中缓存的输入 token。 */
+  input: number;
+  /** 输出 token。 */
+  output: number;
+  /** 命中缓存的输入 token。 */
+  cacheRead: number;
+  /** 写入缓存的输入 token。 */
+  cacheWrite: number;
+}
+
+/** 单个模型的累计用量。 */
+export interface SessionModelUsage {
+  /** 供应商 id。 */
+  provider: string;
+  /** 模型 id。 */
+  model: string;
+  /** 步数。 */
+  steps: number;
+  /** 该模型的累计用量。 */
+  usage: SessionUsage;
+}
+
+/** 会话摘要，也是左栏一行的数据来源。 */
+export interface SessionMeta {
+  /** 会话 id。 */
+  id: string;
+  /** 工作区键（目录名）。 */
+  workspaceKey: string;
+  /** 工作区绝对路径。 */
+  workspacePath: string;
+  /** 显示标题。 */
+  title: string;
+  /** 标题来源：`derived`（首条用户消息）或 `user`（手工改名）。 */
+  titleSource: string;
+  /** 创建时间，epoch 毫秒。 */
+  createdAt: number;
+  /** 最后活动时间，epoch 毫秒。 */
+  updatedAt: number;
+  /** 消息条数。 */
+  messageCount: number;
+  /** 轮数（用户输入次数）。 */
+  turns: number;
+  /** 当前供应商。 */
+  provider: string;
+  /** 当前模型。 */
+  model: string;
+  /** 当前思考档。 */
+  thinkingLevel: string;
+  /** 当前审批策略；空串表示沿用配置默认。 */
+  policy: string;
+  /** 会话累计用量。 */
+  usage: SessionUsage;
+  /** 按模型分组的累计用量。 */
+  models: SessionModelUsage[];
+  /** 是否已归档。 */
+  archived: boolean;
+  /** 索引文档版本。 */
+  schemaVersion: number;
+}
+
+/** 回放出来的一个工具调用及其结果。 */
+export interface HistoryToolCall {
+  /** 调用 id。 */
+  id: string;
+  /** 工具名。 */
+  name: string;
+  /** 调用参数（原始 JSON 文本）。 */
+  arguments: string;
+  /** 结果正文；未执行完时为空串。 */
+  output: string;
+  /** 是否为错误结果。 */
+  isError: boolean;
+}
+
+/** 从日志回放出来的一条消息（形状取自 `sessions_api.rs` 的 `history`）。 */
+export interface HistoryMessage {
+  /** 角色。 */
+  role: "user" | "assistant";
+  /** 正文。 */
+  text: string;
+  /** 消息时间，epoch 毫秒。 */
+  time: number;
+  /** 该步的思考文本；没有思考时为空串。 */
+  thinking?: string;
+  /** 该步的工具调用，顺序与模型产出顺序一致。 */
+  toolCalls?: HistoryToolCall[];
+  /** assistant 消息的用量；user 消息没有。 */
+  usage?: {
+    /** 输入 token（未命中 + 命中）。 */
+    input: number;
+    /** 命中缓存的输入 token。 */
+    cached: number;
+    /** 输出 token。 */
+    output: number;
+  };
+}
+
+/** 单个会话：摘要 + 历史。 */
+export interface SessionDetail {
+  /** 摘要。 */
+  meta: SessionMeta;
+  /** 历史消息。 */
+  messages: HistoryMessage[];
+}
+
+/** 新建会话的可选参数。 */
+export interface CreateSessionOptions {
+  /** 供应商 id；省略用配置默认。 */
+  provider?: string;
+  /** 模型 id；省略用该供应商的首个模型。 */
+  model?: string;
+  /** 工作目录；省略用服务端进程的当前目录。 */
+  cwd?: string;
+  /** 思考档；省略用服务端默认。 */
+  thinkingLevel?: string;
+  /** 审批策略；省略用配置里的默认。 */
+  policy?: string;
+}
+
+/** 会话接口客户端。 */
+export class SessionsClient {
+  /**
+   * 列出会话摘要，按 `updatedAt` 倒序。
+   * @param includeArchived 是否带出已归档的会话。
+   */
+  public async list(includeArchived = false): Promise<SessionMeta[]> {
+    const query = includeArchived ? "?includeArchived=1" : "";
+    return request<SessionMeta[]>("GET", `/api/sessions${query}`);
+  }
+
+  /**
+   * 新建会话；创建后立即出现在服务端，但列表只收「有消息」的会话。
+   * @param options 供应商 / 模型 / 工作目录。
+   */
+  public async create(options: CreateSessionOptions = {}): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", "/api/sessions", options);
+  }
+
+  /**
+   * 读取单个会话的摘要与历史。
+   * @param id 会话 id。
+   */
+  public async get(id: string): Promise<SessionDetail> {
+    return request<SessionDetail>("GET", `/api/sessions/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * 改名；空串表示回落派生标题。
+   * @param id 会话 id。
+   * @param title 新标题。
+   */
+  public async rename(id: string, title: string): Promise<SessionMeta> {
+    return request<SessionMeta>("PATCH", `/api/sessions/${encodeURIComponent(id)}`, { title });
+  }
+
+  /**
+   * 归档或取消归档。
+   * @param id 会话 id。
+   * @param archived 是否归档。
+   */
+  public async archive(id: string, archived: boolean): Promise<SessionMeta> {
+    const action = archived ? "archive" : "unarchive";
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/${action}`);
+  }
+
+  /**
+   * 删除会话（日志、标题与归档标记一并移除）。
+   * @param id 会话 id。
+   */
+  public async delete(id: string): Promise<void> {
+    await request<{ deleted: string }>("DELETE", `/api/sessions/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * 切换模型；从下一次请求生效。
+   * @param id 会话 id。
+   * @param provider 供应商 id。
+   * @param model 模型 id。
+   */
+  public async switchModel(id: string, provider: string, model: string): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/model`, {
+      provider,
+      model,
+    });
+  }
+
+  /**
+   * 切换思考档；从下一次请求生效。
+   * @param id 会话 id。
+   * @param level 思考档。
+   */
+  public async switchPolicy(id: string, policy: string): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/policy`, {
+      policy,
+    });
+  }
+
+  public async switchThinking(id: string, level: string): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/thinking`, {
+      level,
+    });
+  }
+}

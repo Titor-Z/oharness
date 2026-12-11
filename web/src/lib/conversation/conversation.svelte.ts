@@ -1,0 +1,255 @@
+import { TurnClient } from "@/lib/api/turnClient";
+import type { TurnDone } from "@/lib/api/events";
+import type { HistoryMessage } from "@/lib/api/sessionsClient";
+import { StreamBuffer } from "@/lib/conversation/streamBuffer";
+
+/** 一条消息：用户输入，或模型的一步输出。 */
+export interface TurnMessage {
+  /** 角色。 */
+  role: "user" | "assistant";
+  /** 正文；流式期间逐步增长。 */
+  text: string;
+  /** 思考文本；该步没有思考时为空串。 */
+  thinking: string;
+  /** 该步的工具调用，顺序与模型产出顺序一致。 */
+  toolCalls: TurnToolCall[];
+  /** 生成该消息的本地时间（epoch ms），用于消息 footer 的时钟。 */
+  time: number;
+  /** 本轮耗时（ms），只写在末步；流式期间与用户消息为 null。 */
+  durationMs: number | null;
+  /** 本轮 token 用量，只写在末步；流式期间与用户消息为 null。 */
+  usage: TurnUsage | null;
+}
+
+/** 过程行里的一条工具调用。 */
+export interface TurnToolCall {
+  /** 调用 id。 */
+  id: string;
+  /** 工具名。 */
+  name: string;
+  /** 调用参数（原始 JSON 文本）。 */
+  arguments: string;
+  /** 结果正文；还在跑时为空串。 */
+  output: string;
+  /** 是否为错误结果。 */
+  isError: boolean;
+  /** 是否还在执行。 */
+  running: boolean;
+}
+
+/** 一轮的 token 用量，字段与 `done` 事件一致。 */
+export interface TurnUsage {
+  /** 输入 token 总数（未命中 + 命中）。 */
+  input: number;
+  /** 命中缓存的输入 token。 */
+  cached: number;
+  /** 输出 token。 */
+  output: number;
+}
+
+/**
+ * 会话状态。
+ *
+ * 本轮只保存内存里的消息与流式标志，不做持久化、不做会话列表；
+ * 服务端自己的 JSONL 才是真账本。
+ */
+export class ConversationStore {
+  /** 消息列表。 */
+  public messages = $state<TurnMessage[]>([]);
+  /** 是否有一轮正在流式返回。 */
+  public streaming = $state(false);
+  /** 最近一次错误；成功开始时清空。 */
+  public lastError = $state<string | null>(null);
+  /** 最近一轮的汇总。 */
+  public lastDone = $state<TurnDone | null>(null);
+  /** 最近一轮的耗时（ms）；进行中为 null。 */
+  public lastDurationMs = $state<number | null>(null);
+  /** 会话累计：轮数、步数、token 三桶、解码总耗时。 */
+  public session = $state({ turns: 0, steps: 0, input: 0, cached: 0, output: 0, durationMs: 0 });
+  /** 当前会话 id；由外层在打开或新建会话时写入。 */
+  public sessionId = $state<string | null>(null);
+  /** 一轮跑完后的回调；由 Shell 注入，避免与 sessions store 互相 import。 */
+  public onTurnDone: ((sessionId: string | null) => void) | null = null;
+
+  /** 桥客户端。 */
+  private readonly client = new TurnClient();
+
+  /** 本轮开始时刻，用于算耗时。 */
+  private startedAt = 0;
+
+  /** 本轮 token 用量，`finish` 时写进消息并累计到会话。 */
+  private pending: TurnUsage | null = null;
+
+  /** 本轮步数，`finish` 时累计到会话。 */
+  private pendingSteps = 0;
+
+  /** 上一步已有工具结果：再来正文就说明模型进入了下一步。 */
+  private stepClosed = false;
+
+  /**
+   * 发一条输入并开始流式接收。
+   * @param text 用户输入原文。
+   */
+  public async send(text: string): Promise<void> {
+    if (this.streaming) return;
+
+    const time = Date.now();
+    this.messages.push({ role: "user", text, time, thinking: "", toolCalls: [], durationMs: null, usage: null });
+    // 助手消息按「步」生成：第一步等到真有内容再出现，避免空气泡。
+    this.streaming = true;
+    this.stepClosed = false;
+    this.lastError = null;
+    this.lastDurationMs = null;
+    this.pending = null;
+    this.pendingSteps = 0;
+    this.startedAt = Date.now();
+
+    // 增量按帧合并后再写状态，否则每个 token 都会让整段 Markdown 重解析。
+    const text_ = new StreamBuffer((delta) => this.append(delta));
+    const reasoning = new StreamBuffer((delta) => this.appendThinking(delta));
+
+    await this.client.send(text, this.sessionId, {
+      onDelta: (delta) => text_.push(delta),
+      onReasoning: (delta) => reasoning.push(delta),
+      onToolStart: (call) => this.startTool(call),
+      onToolEnd: (call) => this.endTool(call),
+      onDone: (result) => {
+        text_.flush();
+        reasoning.flush();
+        this.lastDone = result;
+        this.pending = {
+          input: result.inputTokens,
+          cached: result.cachedTokens,
+          output: result.outputTokens,
+        };
+        this.pendingSteps = result.steps;
+        this.finish();
+        this.onTurnDone?.(this.sessionId);
+      },
+      onError: (message) => {
+        text_.stop();
+        reasoning.stop();
+        this.lastError = message;
+        this.finish();
+      },
+    });
+  }
+
+  /**
+   * 换成一段历史（打开旧会话时用）。
+   * @param messages 服务端回放出来的消息。
+   */
+  public replace(messages: HistoryMessage[]): void {
+    this.streaming = false;
+    this.lastError = null;
+    this.lastDone = null;
+    this.lastDurationMs = null;
+    this.pending = null;
+    this.pendingSteps = 0;
+    this.startedAt = 0;
+    this.messages = messages.map((message) => ({
+      role: message.role,
+      text: message.text,
+      thinking: message.thinking ?? "",
+      toolCalls: (message.toolCalls ?? []).map((call) => ({
+        id: call.id,
+        name: call.name,
+        arguments: call.arguments,
+        output: call.output,
+        isError: call.isError,
+        running: false,
+      })),
+      time: message.time,
+      durationMs: null,
+      usage: message.usage ?? null,
+    }));
+    this.session = {
+      turns: this.messages.filter((message) => message.role === "user").length,
+      steps: this.messages.filter((message) => message.role === "assistant").length,
+      input: this.messages.reduce((sum, message) => sum + (message.usage?.input ?? 0), 0),
+      cached: this.messages.reduce((sum, message) => sum + (message.usage?.cached ?? 0), 0),
+      output: this.messages.reduce((sum, message) => sum + (message.usage?.output ?? 0), 0),
+      durationMs: 0,
+    };
+  }
+
+  /** 把正文增量拼到当前步上。 */
+  private append(delta: string): void {
+    this.step()!.text += delta;
+  }
+
+  /** 把思考增量拼到当前步上。 */
+  private appendThinking(delta: string): void {
+    this.step()!.thinking += delta;
+  }
+
+  /** 记下一个工具调用的开始。 */
+  private startTool(call: { id: string; name: string; arguments: string }): void {
+    this.step()!.toolCalls.push({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+      output: "",
+      isError: false,
+      running: true,
+    });
+  }
+
+  /** 补上一个工具调用的结果。 */
+  private endTool(call: { id: string; isError: boolean; output: string }): void {
+    const step = this.messages.at(-1);
+    if (step === undefined || step.role !== "assistant") return;
+    const target = step.toolCalls.find((item) => item.id === call.id);
+    if (target !== undefined) {
+      target.output = call.output;
+      target.isError = call.isError;
+      target.running = false;
+    }
+    // 有结果之后再来的正文属于下一步。
+    this.stepClosed = true;
+  }
+
+  /** 取当前步；需要时新开一条助手消息。 */
+  private step(): TurnMessage {
+    const last = this.messages.at(-1);
+    if (last !== undefined && last.role === "assistant" && !this.stepClosed) return last;
+    const message: TurnMessage = {
+      role: "assistant",
+      text: "",
+      thinking: "",
+      toolCalls: [],
+      time: Date.now(),
+      durationMs: null,
+      usage: null,
+    };
+    this.messages.push(message);
+    this.stepClosed = false;
+    return message;
+  }
+
+  /** 结束流式态；空回复补一句占位，避免留一个空气泡。 */
+  private finish(): void {
+    this.streaming = false;
+    // dsh 把耗时钳到至少 1 秒（TurnProcessNodeView 的 Math.max(1000, …)）。
+    this.lastDurationMs = this.startedAt === 0 ? null : Math.max(1000, Date.now() - this.startedAt);
+    const last = this.messages.at(-1);
+    if (last !== undefined && last.role === "assistant") {
+      last.durationMs = this.lastDurationMs;
+      last.usage = this.pending;
+      this.session.turns += 1;
+      this.session.steps += this.pendingSteps;
+      this.session.durationMs += this.lastDurationMs ?? 0;
+      if (this.pending !== null) {
+        this.session.input += this.pending.input;
+        this.session.cached += this.pending.cached;
+        this.session.output += this.pending.output;
+      }
+    }
+    if (last !== undefined && last.role === "assistant" && last.text === "") {
+      last.text = this.lastError === null ? "（没有返回内容）" : "（本轮失败）";
+    }
+  }
+}
+
+/** 全局单例：一个窗口一个会话。 */
+export const conversation = new ConversationStore();

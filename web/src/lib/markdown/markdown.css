@@ -1,0 +1,622 @@
+/* Visual baseline: deepsuite `@deepseek/md` markdown.css, adapted to CSS
+   Modules. Cite pills and header anchors are absent (no matching DOM).
+   Token names match that sheet. */
+
+.md {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--dsw-font-markdown-base);
+  color: var(--dsw-alias-label-primary);
+  /* Stacked rows of an image paragraph sit twice the half gap apart; the paragraph gap is the
+     distance between blocks that the image rules below preserve. */
+  --dsl-markdown-image-half-gap: 8px;
+  --dsl-markdown-paragraph-gap: 16px;
+}
+
+.md strong {
+  font-weight: 600;
+}
+
+.md h1 {
+  font: var(--dsw-font-markdown-h1);
+  margin: 32px 0 16px;
+}
+
+.md h2 {
+  font: var(--dsw-font-markdown-h2);
+  margin: 32px 0 16px;
+}
+
+.md h3 {
+  font: var(--dsw-font-markdown-h3);
+  margin: 32px 0 16px;
+}
+
+.md h4 {
+  font: var(--dsw-font-markdown-h4);
+  margin: 16px 0;
+}
+
+.md :where(h5, h6) {
+  font: var(--dsw-font-markdown-base-strong);
+  margin: 16px 0;
+}
+
+.md :where(h1, h2, h3, h4, h5, h6) strong {
+  font-weight: inherit;
+}
+
+.md p {
+  margin: 16px 0;
+}
+
+/* Tighten h4–h6 against a following list (design: 8px gap). */
+.md :where(h4, h5, h6) + :where(ul, ol) {
+  margin-top: 8px;
+}
+
+.md :where(h4):has(+ :where(ul, ol)),
+.md :where(h5):has(+ :where(ul, ol)),
+.md :where(h6):has(+ :where(ul, ol)) {
+  margin-bottom: 8px;
+}
+
+.md a,
+.md .md-file-link {
+  /* deepsuite markdown.css uses brand-text (blue in newDesign); this sheet
+     keeps design-platform brand-text as near-black, so links use the
+     dedicated link alias instead. */
+  color: var(--dsw-alias-link);
+  font-weight: 500;
+  transition: box-shadow var(--ds-transition-duration) var(--ds-ease-in-out);
+  position: relative;
+  text-decoration: none;
+  /* Transparent hit-area padding; literal zero-alpha only (no painted color). */
+  border-left: 3px solid rgb(255 255 255 / 0);
+  border-right: 3px solid rgb(255 255 255 / 0);
+  border-top: 2px solid rgb(255 255 255 / 0);
+  border-bottom: 2px solid rgb(255 255 255 / 0);
+  margin-left: -3px;
+  margin-right: -3px;
+}
+
+.md a:focus {
+  outline: none;
+  text-decoration: underline dotted var(--dsw-alias-link);
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .md a:hover {
+    outline: none;
+    text-decoration: underline dotted var(--dsw-alias-link);
+    text-underline-offset: 3px;
+  }
+}
+
+.md a:focus-visible,
+.md-file-mention:focus-visible {
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
+
+/* Inline icon boxes follow the text middle, preserving their internal whitespace.
+   Separate the link from preceding prose more than the icon from its label. */
+.md-link-icon {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  vertical-align: calc(0.5cap - 0.55em);
+  margin-inline: 0.25em 0.125em;
+}
+
+.md code .md-link-icon {
+  margin-inline-start: 0;
+}
+
+.md :where(ul, ol) {
+  margin: 16px 0;
+  padding-left: 18px;
+}
+
+.md li:not(:first-child) {
+  margin-top: 6px;
+}
+
+.md li > :where(ul, ol) {
+  margin-top: 4px;
+}
+
+.md li::marker {
+  line-height: 24px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Nested ol under ul/ol: markers inside (models sometimes emit this shape). */
+.md :where(ul, ol) ol {
+  list-style-position: inside;
+  padding-left: 0;
+}
+
+.md :where(ul, ol) ol li p {
+  display: inline;
+}
+
+.md li > p {
+  margin: 8px 0;
+}
+
+.md li > *:first-child {
+  margin-top: 0;
+}
+
+/* Keep list-nested code-block vertical margins (design: +4px vs other last children). */
+.md li > *:last-child:not(.md-code-block, .md-fence-seat) {
+  margin-bottom: 0;
+}
+
+.md hr {
+  display: block;
+  border: none;
+  height: 0.5px;
+  margin: 32px 0;
+  background: var(--dsw-alias-border-l2);
+}
+
+.md blockquote {
+  border-left: 2px solid var(--dsw-alias-label-caption);
+  margin: 16px 0 0;
+  padding-left: 14px;
+}
+
+.md pre {
+  margin: 16px 0;
+  font-family: var(--ds-font-family-code);
+  overflow: auto;
+}
+
+.md :not(pre) > code {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  font: var(--dsw-font-markdown-code);
+  font-family: var(--ds-font-family-code);
+  font-size: 0.875em !important;
+  background-color: var(--dsw-alias-markdown-inline-code);
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  padding: 0 5px;
+}
+
+.md :where(h1, h2, h3, h4, h5, h6) code {
+  font: inherit;
+  font-family: var(--ds-font-family-code);
+}
+
+.md .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.md input[type='checkbox'] {
+  margin: 0 8px 0 0;
+  accent-color: var(--dsw-alias-label-secondary);
+}
+
+.md-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* Hover-capable inputs reveal a wide table's bar on hover or keyboard focus.
+   Other inputs keep native horizontal scrolling. Chromium never repaints state-conditioned
+   scrollbar STYLES (neither hover-conditioned `::-webkit-scrollbar*` rules
+   nor a :hover `scrollbar-color` change reaches the painted bar), so the
+   toggle is `overflow-x` itself — a layout change repaints reliably. The
+   resting padding matches the themed bar's height on the WebKit scrollbar
+   path. There, `scroll` reserves that height even when the table fits.
+   Other engines and overlay scrollbars may reserve a different height.
+   Wheel and trackpad scrolling need the pointer over the table, which is
+   already the hover that re-enables scrolling. */
+.md-table-scroll.md-table-wide:focus-visible {
+  overflow-x: scroll;
+  padding-bottom: 0;
+}
+
+@media (hover: hover) {
+  .md-table-scroll.md-table-wide {
+    overflow-x: hidden;
+    padding-bottom: var(--dsh-scrollbar-width, 5px);
+  }
+
+  .md-table-scroll.md-table-wide:hover {
+    overflow-x: scroll;
+    padding-bottom: 0;
+  }
+}
+
+/* Chromium keyboard-focuses scrollable containers by default; the ring uses
+   the sheet's link focus color. */
+.md-table-scroll:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
+
+/* Many-column tables (the renderer's `md-table-wide` hook) keep their
+   natural width and scroll inside the wrapper; a hosting layout may widen
+   the wrapper through the hook (deepsuite chat TableWrapper parity). */
+.md-table-scroll table {
+  border-collapse: collapse;
+  width: max-content;
+  max-width: max-content;
+}
+
+/* Tables under four columns, and any table inside a blockquote, fill the
+   column instead: cells wrap down to their minimum readable width, and the
+   wrapper's scroll only remains for the below-floor case (deepsuite chat
+   parity: `.wrapper:not(:has(th:nth-child(4), td:nth-child(4)))`). */
+.md-table-fill table {
+  width: 100%;
+  max-width: none;
+}
+
+.md-table-scroll th {
+  text-align: start;
+  padding: 10px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  border-top: none;
+  font: var(--dsw-font-markdown-table-head);
+  max-width: 320px;
+  max-width: min(30vw, 320px);
+  min-width: 100px;
+}
+
+.md-table-scroll td {
+  padding: 10px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  font: var(--dsw-font-markdown-table);
+  max-width: 320px;
+  max-width: min(30vw, 320px);
+  min-width: 100px;
+}
+
+.md-table-scroll th:first-child,
+.md-table-scroll td:first-child {
+  padding-left: 0;
+}
+
+.md-table-scroll td:last-child {
+  padding-right: 0;
+}
+
+.md-table-scroll table code {
+  font-size: 11px;
+}
+
+.md > *:first-child,
+.md p:first-child {
+  margin-top: 0 !important;
+}
+
+.md > *:last-child,
+.md p:last-child {
+  margin-bottom: 0 !important;
+}
+
+.md-image-alt {
+  color: var(--dsw-alias-label-tertiary);
+  font-style: italic;
+}
+
+.md-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+  object-fit: contain;
+}
+
+/* Inline file mention: the same link language this sheet gives anchors (and
+   thereby URL-promoted inline code) — link-blue at rest, dotted underline only
+   on hover/focus. An underline at rest reads badly inside the code chip, where
+   it collides with monospace descenders and the pill background. */
+.md-file-mention {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--dsw-alias-link);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.md-file-link {
+  max-width: 100%;
+  text-align: inherit;
+}
+
+.md-file-mention:focus {
+  outline: none;
+  text-decoration: underline dotted var(--dsw-alias-link);
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .md-file-mention:hover {
+    outline: none;
+    text-decoration: underline dotted var(--dsw-alias-link);
+    text-underline-offset: 3px;
+  }
+}
+
+.md-compact {
+  max-width: 100%;
+  --dsl-markdown-image-half-gap: 2px;
+  --dsl-markdown-paragraph-gap: 4px;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.md-compact :is(h1, h2, h3, h4, h5, h6) {
+  margin: 8px 0 4px;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+}
+
+.md-compact :is(p, ul, ol, blockquote) {
+  margin: 4px 0;
+}
+
+.md-compact li:not(:first-child) {
+  margin-top: 2px;
+}
+
+.md-compact li > p {
+  margin: 4px 0;
+}
+
+.md-compact li::marker {
+  line-height: inherit;
+  color: inherit;
+}
+
+.md-compact blockquote {
+  padding-left: 8px;
+}
+
+.md-compact hr {
+  margin: 8px 0;
+}
+
+.md-compact a,
+.md-compact .md-file-mention {
+  font-weight: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+}
+
+.md-compact a:focus,
+.md-compact .md-file-mention:focus {
+  text-decoration-color: currentColor;
+}
+
+@media (hover: hover) {
+  .md-compact a:hover,
+  .md-compact .md-file-mention:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+.md-compact :not(pre) > code {
+  display: inline;
+  font: inherit;
+  font-family: var(--ds-font-family-code);
+  font-size: 1em !important;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0 3px;
+  box-decoration-break: clone;
+}
+
+.md.md-compact .md-code-block {
+  margin: 4px 0;
+  color: inherit;
+}
+
+.md-compact .md-code-block > div:has(> [data-code-block-banner]) {
+  position: static;
+  z-index: auto;
+}
+
+/* Shiki writes token colors inline; compact code uses the surrounding text color. */
+.md-compact pre,
+.md-compact pre :is(code, span) {
+  color: inherit !important;
+}
+
+.md.md-compact .md-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  margin: 4px 0;
+  padding-left: 0;
+}
+
+.md.md-compact .md-table-scroll > table {
+  z-index: auto;
+}
+
+.md-compact :is(th, td) {
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.md-compact th {
+  font-weight: 600;
+}
+
+.md-compact .katex {
+  font-size: 1em;
+}
+
+/* Keep KaTeX's inline baseline and scroll the containing block only when needed. */
+.md-compact p:has(.katex),
+.md-compact h1:has(.katex),
+.md-compact h2:has(.katex),
+.md-compact h3:has(.katex),
+.md-compact h4:has(.katex),
+.md-compact h5:has(.katex),
+.md-compact h6:has(.katex),
+.md-compact ul:has(.katex),
+.md-compact ol:has(.katex) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* KaTeX descenders can paint one pixel below a fractional line-box edge. */
+  padding-bottom: 1px;
+}
+
+.md-compact .katex-display {
+  margin: 4px 0;
+}
+
+.md-image-button {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  vertical-align: middle;
+  cursor: zoom-in;
+}
+.md-image-button .md-image { max-width: min(100%, 640px); max-height: 360px; }
+.md-image-button:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
+/* An image paragraph holds two or more previewable images and no other element. Each image takes
+   the half gap above and below, so wrapped rows sit 16px apart (4px in compact Markdown); the
+   paragraph's negative margins remove that half again at its outer edges. The gap is split because
+   vertical-align: middle centers an image's margin box on the line: a one-sided gap would move an
+   image by half the gap against text and images on the same line. */
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))) {
+  --dsl-markdown-image-margin: var(--dsl-markdown-image-half-gap);
+  margin-block: calc(-1 * var(--dsl-markdown-image-half-gap));
+}
+.md p > .md-image-button { margin-block: var(--dsl-markdown-image-margin, 0px); }
+/* Blocks in a list item sit 8px apart in the body variant, blocks in a blockquote 16px; the
+   compensation rules below read the gap of the element's own container. */
+.md:not(.md-compact) li > * { --dsl-markdown-paragraph-gap: 8px; }
+.md:not(.md-compact) blockquote > * { --dsl-markdown-paragraph-gap: 16px; }
+/* The base rules force a container's first and last paragraph margins to 0. */
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):first-child {
+  margin-top: calc(-1 * var(--dsl-markdown-image-half-gap)) !important;
+}
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):last-child {
+  margin-bottom: calc(-1 * var(--dsl-markdown-image-half-gap)) !important;
+}
+/* Selectors cannot see text, so these empty boxes restore the half gap when the first or last line
+   is text: they extend that line by the half gap away from the paragraph. A row of images is taller
+   than either box and contains it. */
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::before,
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::after {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: calc(1lh + var(--dsl-markdown-image-half-gap));
+}
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::before { vertical-align: bottom; }
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::after { vertical-align: top; }
+/* The negative margin collapses with a neighbor's margin. These neighbors leave less than the
+   paragraph gap in the body variant: tables, a blockquote's bottom, a code block's 11px bottom, and
+   the 4px top of a list nested in a list item. Each margin below restores the paragraph gap. */
+.md:not(.md-compact) .md-table-scroll + p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))) {
+  margin-top: calc(var(--dsl-markdown-paragraph-gap) - var(--dsl-markdown-image-half-gap));
+}
+/* A blockquote has no bottom margin of its own, but its last child's margin collapses through it, so
+   the gap goes on the blockquote: it collapses with whatever comes through, and the following image
+   paragraph keeps its negative margin. */
+.md:not(.md-compact) blockquote:has(+ p > .md-image-button ~ .md-image-button):not(:has(+ p > :not(.md-image-button))) {
+  margin-bottom: var(--dsl-markdown-paragraph-gap);
+}
+.md:not(.md-compact) p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):has(+ .md-table-scroll) {
+  margin-bottom: calc(var(--dsl-markdown-paragraph-gap) - var(--dsl-markdown-image-half-gap));
+}
+.md:not(.md-compact) :is(.md-fence-seat, .md-code-block) + p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))) {
+  margin-top: max(calc(-1 * var(--dsl-markdown-image-half-gap)), calc(var(--dsl-markdown-paragraph-gap) - var(--dsl-markdown-image-half-gap) - 11px));
+}
+.md li > p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):has(+ :is(ul, ol)) {
+  margin-bottom: max(calc(-1 * var(--dsl-markdown-image-half-gap)), calc(var(--dsl-markdown-paragraph-gap) - var(--dsl-markdown-image-half-gap) - 4px));
+}
+/* Two adjacent negative margins collapse into one; the earlier image paragraph restores the gap instead. */
+.md p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):has(+ p > .md-image-button ~ .md-image-button):not(:has(+ p > :not(.md-image-button))) {
+  margin-bottom: calc(var(--dsl-markdown-paragraph-gap) - var(--dsl-markdown-image-half-gap));
+}
+/* Blockquotes and list items have no padding, so an image paragraph's negative margin at their edge
+   would collapse with margins outside them: it would lengthen a blockquote's bar, and a second
+   negative margin across two list items would be lost. On the side where an image paragraph starts
+   or ends the container, 1px of padding keeps the margin inside, and the paragraph's margin grows by
+   that 1px, so the container edge meets the images; the other side keeps its ordinary collapsing.
+   Inline paragraphs of nested ordered lists have no block margins and need no padding. */
+.md blockquote:has(> p:first-child > .md-image-button ~ .md-image-button):not(:has(> p:first-child > :not(.md-image-button))),
+.md li:not(:where(ul, ol) ol li):has(> p:first-child > .md-image-button ~ .md-image-button):not(:has(> p:first-child > :not(.md-image-button))) {
+  padding-top: 1px;
+}
+.md blockquote:has(> p:last-child > .md-image-button ~ .md-image-button):not(:has(> p:last-child > :not(.md-image-button))),
+.md li:not(:where(ul, ol) ol li):has(> p:last-child > .md-image-button ~ .md-image-button):not(:has(> p:last-child > :not(.md-image-button))) {
+  padding-bottom: 1px;
+}
+.md :is(blockquote, li) > p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):first-child {
+  margin-top: calc(-1 * var(--dsl-markdown-image-half-gap) - 1px) !important;
+}
+.md :is(blockquote, li) > p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button))):last-child {
+  margin-bottom: calc(-1 * var(--dsl-markdown-image-half-gap) - 1px) !important;
+}
+/* Paragraphs inside nested ordered lists render inline, where block margins do not apply; they keep the plain inline layout. */
+.md :where(ul, ol) ol li p > .md-image-button { margin-block: 0; }
+.md :where(ul, ol) ol li p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::before,
+.md :where(ul, ol) ol li p:has(> .md-image-button ~ .md-image-button):not(:has(> :not(.md-image-button)))::after {
+  content: none;
+}
+.md-preview-name {
+  display: block;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* A fence that a delegate renders sits in this box, which takes a code
+   block's spacing among its siblings; the blocks inside it carry none, so
+   wrappers between the box and a block do not change the document rhythm. */
+.md-fence-seat {
+  margin: 16px 0;
+}
+
+.md-fence-seat:not(:last-child) {
+  margin-bottom: 11px;
+}
+
+.md.md-compact .md-fence-seat {
+  margin: 4px 0;
+}
+
+.md .md-fence-seat :is(.md-code-block, .katex-display) {
+  margin-block: 0;
+}
+
+/* 本仓库适配：Tailwind preflight 会把 ul/ol 的 marker 清掉，而 dsh 的样式
+   依赖浏览器默认值，所以这里把两种列表的项目符号显式补回来。 */
+.md :where(ul) {
+  list-style: disc;
+}
+
+.md :where(ol) {
+  list-style: decimal;
+}

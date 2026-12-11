@@ -1,0 +1,347 @@
+<script lang="ts">
+  import Markdown from "@/lib/markdown/Markdown.svelte";
+  import Icon from "@/lib/ui/icons/Icon.svelte";
+  import MessageActions from "@/lib/blocks/MessageActions.svelte";
+  import TurnStatusRow from "@/lib/blocks/TurnStatusRow.svelte";
+  import ReasoningRow from "@/lib/blocks/ReasoningRow.svelte";
+  import ProcessRow from "@/lib/blocks/ProcessRow.svelte";
+  import DisclosureRow from "@/lib/ui/disclosure/DisclosureRow.svelte";
+  import { policyFor, stepRunsGrouped } from "@/lib/conversation/presentation";
+  import { categories, kindOfTool, processTitle, thinkingTitle } from "@/lib/conversation/processGroup";
+  import type { ProcessKind } from "@/lib/conversation/processGroup";
+  import { settings } from "@/lib/settings/settings.svelte.ts";
+  import { reveal } from "@/lib/ui/motion/reveal.ts";
+  import type { TurnMessage } from "@/lib/conversation/conversation.svelte.ts";
+  import { conversation } from "@/lib/conversation/conversation.svelte.ts";
+  import { ScrollFollow } from "@/lib/conversation/scrollFollow";
+  import { formatMessageClock } from "@/lib/conversation/clock";
+  import { formatTokens } from "@/lib/conversation/tokens";
+
+  /**
+   * 转录区：滚动容器 + 消息列 + 错误行。
+   *
+   * 几何取自 dsh：
+   * - 消息列 `--dsh-chat-content-width` = `clamp(680px, 64%, 880px)`（ConversationRoot），居中；
+   * - 行间距按 `--dsh-chat-flow-gap` 分档：process 行 4px、response 行 12px（ChatView）；
+   * - 用户消息右对齐、气泡 `--dsw-specific-bubble`、`radius-xl`、`padding 10 16`、
+   *   `14/22`、`pre-wrap`、`max-width: min(列宽*0.702, 82%)`（UserMessageBubble + MessageItem）；
+   * - 助手消息无气泡、无标签、全宽左对齐，`14/24`、块间距 16（AssistantMarkdown）。
+   *
+   * 助手正文由 `Markdown` 渲染（markdown.css 拷自 dsh）。
+   *
+   * 一轮的组织照 dsh：过程壳（「已完成，用时 …」）在上，过程行（思考 / 工具）在中间，
+   * 助手回复在下。收起后只留回复；保留哪些回复由设置的「收起后显示的回复」决定。
+   */
+
+  /** 一轮：用户输入 + 该轮的若干步。 */
+  interface Turn {
+    /** 用户消息；历史不以用户消息开头时为 null。 */
+    user: TurnMessage | null;
+    /** 该轮的助手步骤。 */
+    steps: TurnMessage[];
+  }
+
+  /** 滚动容器，供跟底逻辑绑定。 */
+  let scroller = $state<HTMLDivElement | null>(null);
+
+  /** 读者手工折叠/展开的轮，键是轮序号；设置一变就清空，交回默认策略。 */
+  let manual = $state<Record<number, boolean>>({});
+
+  /** 分组头的展开态；键是轮序号。 */
+  let groupOpen = $state<Record<number, boolean>>({});
+
+  /** 当前展示策略。 */
+  const policy = $derived(policyFor(settings.transcript));
+
+  /**
+   * 默认展开态：跑着的一轮恒展开；策略不折叠时也展开；「下次有新消息时」把最后一轮留开。
+   * @param foldable 本轮是否有过程行。
+   * @param deferred 是否属于「等下次输入再收起」的那一轮。
+   */
+  function defaultOpen(foldable: boolean, deferred: boolean): boolean {
+    if (!policy.foldCompletedTurns || !foldable) return true;
+    return deferred;
+  }
+
+  /** 把扁平消息按轮切开。 */
+  const turns = $derived.by(() => {
+    const out: Turn[] = [];
+    for (const message of conversation.messages) {
+      if (message.role === "user") {
+        out.push({ user: message, steps: [] });
+        continue;
+      }
+      const last = out.at(-1);
+      if (last === undefined) out.push({ user: null, steps: [message] });
+      else last.steps.push(message);
+    }
+    return out;
+  });
+
+  // 设置一变，手工状态作废，避免旧偏好压着新策略。
+  $effect(() => {
+    void settings.transcript;
+    void settings.collapse;
+    manual = {};
+  });
+
+  /** 本轮的耗时：末步记的耗时优先，回放时用时间戳差并钳到 1 秒。 */
+  function durationOf(turn: Turn): number | null {
+    const last = turn.steps.at(-1);
+    if (last === undefined) return null;
+    if (last.durationMs !== null) return last.durationMs;
+    if (turn.user === null) return null;
+    return Math.max(1000, last.time - turn.user.time);
+  }
+
+  /** 本轮的过程类别，按首次出现排序。 */
+  function kindsOf(turn: Turn): ProcessKind[] {
+    const kinds: ProcessKind[] = [];
+    for (const step of turn.steps) {
+      if (step.thinking !== "") kinds.push("thinking");
+      for (const call of step.toolCalls) kinds.push(kindOfTool(call.name));
+    }
+    return categories(kinds);
+  }
+
+  /** 分组头默认态：最后一轮常开，历史轮收起（同 dsh 的分组默认收起）。 */
+  function isLatest(index: number): boolean {
+    return index === turns.length - 1;
+  }
+
+  /** 过程行是否可折叠：有思考或有工具调用。 */
+  function hasProcess(turn: Turn): boolean {
+    return turn.steps.some((step) => step.thinking !== "" || step.toolCalls.length > 0);
+  }
+
+  /** 折叠后要显示的回复：`all` 是每步正文，`final` 只留最后一段非空正文。 */
+  function repliesOf(turn: Turn): TurnMessage[] {
+    const speaking = turn.steps.filter((step) => step.text.trim() !== "");
+    if (settings.foldedReplies === "final") {
+      const last = speaking.at(-1);
+      return last === undefined ? [] : [last];
+    }
+    return speaking;
+  }
+
+  /** 跟底意图；阈值与规则见 `scrollFollow.ts`。 */
+  const follow = new ScrollFollow();
+
+  $effect(() => {
+    if (scroller === null) return;
+    follow.bind(scroller);
+  });
+
+  // 消息条数或末条正文变长时贴底：依赖显式取用，避免整段文本进依赖图。
+  $effect(() => {
+    void conversation.messages.length;
+    void (conversation.messages.at(-1)?.text.length ?? 0);
+    follow.follow();
+  });
+
+  // 换会话（打开旧会话 / 新建 / 回放）一律跳到底；延一帧确保新内容已布局。
+  $effect(() => {
+    void conversation.sessionId;
+    const frame = requestAnimationFrame(() => follow.jumpToBottom());
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // 列宽变化、composer 增高、窗口缩放都会改变容器高度，跟底时重新贴底。
+  $effect(() => {
+    const inner = scroller?.firstElementChild;
+    if (!(inner instanceof HTMLElement)) return;
+    const observer = new ResizeObserver(() => follow.follow());
+    observer.observe(inner);
+    return () => observer.disconnect();
+  });
+</script>
+
+<div class="scroll" bind:this={scroller} onscroll={() => follow.notifyScroll()}>
+  {#snippet stepRows(step: TurnMessage, streaming: boolean)}
+    {#if step.thinking !== ""}
+      <ReasoningRow
+        text={step.thinking}
+        running={streaming && step.toolCalls.length === 0}
+        previewSettled={policy.settledReasoningPreview}
+      />
+    {/if}
+    {#each step.toolCalls as call (call.id)}
+      <ProcessRow {call} />
+    {/each}
+  {/snippet}
+
+  <div class="column">
+    {#each turns as turn, index (turn.user?.time ?? `step-${index}`)}
+      {@const running = conversation.streaming && index === turns.length - 1}
+      {@const duration = durationOf(turn)}
+      {@const foldable = hasProcess(turn)}
+      {@const kinds = kindsOf(turn)}
+      {@const deferred = settings.collapse === "next-input" && index === turns.length - 1}
+      {@const grouped = stepRunsGrouped(policy, running, deferred) && kinds.length > 0}
+      {@const open = running || (manual[index] ?? defaultOpen(foldable, deferred))}
+      {#if turn.user !== null}
+        <div class="user-row">
+          <div class="bubble">{turn.user.text}</div>
+          <MessageActions text={turn.user.text} time={turn.user.time} clock="start" />
+        </div>
+      {/if}
+      <div class="assistant">
+        {#if !running && duration !== null}
+          <TurnStatusRow
+            durationMs={duration}
+            {foldable}
+            {open}
+            onToggle={() => (manual[index] = !open)}
+          />
+        {/if}
+        {#if open}
+          {#if grouped}
+            <div use:reveal>
+              <DisclosureRow
+                icon="plan-outline"
+                title={running ? thinkingTitle(kinds) : processTitle(kinds)}
+                open={groupOpen[index] ?? isLatest(index)}
+                expandable
+                {running}
+                onToggle={() => (groupOpen[index] = !(groupOpen[index] ?? isLatest(index)))}
+              >
+                {#snippet children()}
+                  <div class="group-rows">
+                    {#each turn.steps as step}
+                      {@render stepRows(step, running)}
+                    {/each}
+                  </div>
+                {/snippet}
+              </DisclosureRow>
+            </div>
+          {:else}
+            {#each turn.steps as step}
+              {@render stepRows(step, running)}
+            {/each}
+          {/if}
+          {#each turn.steps as step}
+            {#if step.text !== ""}
+              <Markdown text={step.text} />
+            {/if}
+          {/each}
+        {:else}
+          {#each repliesOf(turn) as step}
+            <Markdown text={step.text} />
+          {/each}
+        {/if}
+        {#if !running}
+          {@const last = turn.steps.at(-1)}
+          {#if last !== undefined && last.text !== ""}
+            <MessageActions text={last.text} time={last.time} clock="end" feedback>
+              {#if last.usage !== null}
+                <span class="usage">
+                  <Icon glyph="database-outline" size={15} />用量 {formatTokens(
+                    last.usage.input + last.usage.output,
+                  )} tok
+                </span>
+              {/if}
+              <span class="clock">{formatMessageClock(last.time)}</span>
+            </MessageActions>
+          {/if}
+        {/if}
+      </div>
+    {/each}
+    {#if conversation.lastError !== null}
+      <p class="error">{conversation.lastError}</p>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .scroll {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px 0;
+  }
+
+  /* 消息列：与 composer 同轴居中，宽度是 dsh 的共享内容轴。 */
+  .column {
+    --dsh-chat-content-width: clamp(680px, 64%, 880px);
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: var(--dsh-chat-content-width);
+    margin: 0 auto;
+  }
+
+  /*
+   * 行间距按 dsh 的流槽分档：每个行自己声明「上方要多少间隙」，默认 4px
+   * （process 行），response 行 12px（ChatView.module.css `--dsh-chat-flow-gap`）。
+   */
+  .column > :where(:not(:first-child)) {
+    margin-top: var(--dsh-chat-flow-gap, 4px);
+  }
+
+  .user-row,
+  /* 分组内的过程行按 dsh 的流槽间距紧排，与回答正文的 16 拉开层次。 */
+  .group-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .assistant {
+    --dsh-chat-flow-gap: 12px;
+  }
+
+  .user-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .bubble {
+    max-width: min(calc(var(--dsh-chat-content-width) * 0.702), 82%);
+    padding: 10px 16px;
+    border-radius: var(--dsw-radius-xl);
+    background: var(--dsw-specific-bubble);
+    color: var(--dsw-alias-label-primary);
+    font-size: var(--dsh-content-font-size, 14px);
+    line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .assistant {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    font-size: var(--dsh-content-font-size, 14px);
+    line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* footer 尾部的时间：与 dsh `timeEnd` 同档，比次要字号再小 1px。 */
+  .clock {
+    font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+    line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  }
+
+  /* 用量触发器：dsh `TurnUsagePanel` 的触发按钮，图标与文字间距 4、内边距 6 8。 */
+  .usage {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: calc(28px + var(--dsh-content-font-delta, 0px));
+    padding: 6px 8px;
+    border-radius: var(--dsw-radius-sm);
+    font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+    font-variant-numeric: tabular-nums;
+    line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+    white-space: nowrap;
+  }
+
+  .error {
+    margin: 0;
+    font-size: var(--dsh-content-font-size, 14px);
+    line-height: calc(20px + var(--dsh-content-font-delta, 0px));
+    color: var(--dsw-alias-state-error-primary);
+  }
+</style>

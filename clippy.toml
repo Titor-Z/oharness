@@ -1,0 +1,2 @@
+# Clippy 配置。依据 Google Rust Style Guide 保持最小化，仅声明 MSRV。
+msrv = "1.97"

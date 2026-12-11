@@ -1,0 +1,6 @@
+/* 例外样式：dsh 用 `font: var(--dsw-font-xs-13)` 一次性设置字号族，
+   并按 Inter 优先，Tailwind 无法表达这条简写与字体族顺序。 */
+.editor {
+  font: var(--dsw-font-xs-13);
+  font-family: Inter, var(--dsw-font-family);
+}

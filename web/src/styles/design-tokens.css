@@ -1,0 +1,48 @@
+/*
+ * DESIGN.md 的语义 token → dsh 令牌的映射。
+ *
+ * DESIGN.md 是设计系统的规范文本；dsh 的 CSS 变量是这些规范的实际取值。
+ * 本文件只做「翻译」，不定义任何新的颜色值：右侧一律引用 dsh 变量。
+ * 生成层（styles/theme.css）提供 dsh 原生名，本层提供语义名，两者都可用。
+ */
+@theme inline {
+  --color-ink: var(--dsw-alias-label-primary);
+  --color-ink-secondary: var(--dsw-alias-label-secondary);
+  --color-ink-tertiary: var(--dsw-alias-label-tertiary);
+  --color-ink-strong: var(--dsw-alias-menu-icon);
+  --color-ink-inverse: var(--dsw-alias-label-primary-foreground);
+
+  --color-surface: var(--dsw-alias-bg-base);
+  --color-surface-sidebar: var(--dsw-specific-sidebar-fill);
+  --color-surface-platform: var(--dsw-alias-bg-module-platform);
+  --color-surface-overlay: var(--dsw-alias-bg-overlay);
+  --color-surface-sunken: var(--dsw-alias-card-fill);
+
+  --color-line-hairline: var(--dsw-alias-border-l1);
+  --color-line-subtle: var(--dsw-alias-border-l2);
+  --color-line: var(--dsw-alias-border-l3);
+  --color-line-strong: var(--dsw-alias-border-l4);
+
+  --color-accent: var(--dsw-alias-state-business-primary);
+  --color-success: var(--dsw-alias-state-success-primary);
+  --color-warning: var(--dsw-alias-state-warn-primary);
+  --color-danger: var(--dsw-alias-state-error-primary);
+  --color-idle: var(--dsw-alias-state-idle-primary);
+
+  --color-hover: var(--dsw-alias-interactive-bg-hover);
+  --color-pressed: var(--dsw-alias-interactive-bg-active);
+  --color-scrim: var(--dsw-alias-bg-mask-1);
+  --color-tooltip-surface: var(--dsw-alias-tooltip-bg);
+
+  /* 组件级语义：composer 与侧栏用到的具体面与填充色。 */
+  --color-caption: var(--dsw-alias-label-caption);
+  --color-on-color: var(--dsw-alias-label-on-color);
+  --color-input-major: var(--dsw-specific-input-major);
+  --color-selector: var(--dsw-specific-selector);
+  --color-send-fill: var(--dsw-alias-button-info-fill);
+  --color-elevated-fill: var(--dsw-alias-button-elevated-fill);
+  --color-sidebar-glass: var(--dsw-specific-sidebar-glass-fill);
+  --color-sidebar-glass-hover: var(--dsw-specific-sidebar-glass-hover);
+  --color-business-tertiary: var(--dsw-alias-state-business-tertiary);
+  --color-primary-bluish: var(--dsw-alias-label-primary-bluish);
+}

@@ -1,0 +1,15 @@
+/* 例外样式：滑块颜色随父级 aria-checked 变化、位移动画、focus 圈，
+   都是子元素对祖先状态的响应，Tailwind 无法表达。 */
+.switch:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.switch[aria-checked="false"] .thumb {
+  background: var(--dsw-alias-switch-thumb);
+}
+
+.switch[aria-checked="true"] .thumb {
+  transform: translateX(16px);
+}

@@ -1,0 +1,16 @@
+[package]
+name = "oharness-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "oharness"
+path = "src/main.rs"
+
+[dependencies]
+oharness-core = { path = "../oharness-core" }
+serde_json.workspace = true
+oharness-cost = { path = "../oharness-cost" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -1,0 +1,15 @@
+/* 例外样式：outline 变体的内描边。
+   Tailwind 无法表达「0.5px 透明边框 + inset 发丝描边」这套组合
+   （来源：ui-primitives/Button.module.css 的 .outline 规则），故按原样式落在此处。 */
+.btn-outline {
+  border: 0.5px solid transparent;
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px)
+    var(--dsh-button-outline-color, var(--dsw-alias-border-l3));
+}
+
+@media (hover: hover) {
+  .btn-outline:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}

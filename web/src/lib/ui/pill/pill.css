@@ -1,0 +1,18 @@
+/* 例外样式：hover 需排除 active 态，focus 圈用令牌加回退值，
+   这两条 Tailwind 表达不干净，按 dsh 原规则落在此处。 */
+@media (hover: hover) {
+  .pill-interactive:hover:where(:not(:disabled):not(.pill-active)) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.pill-interactive:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.pill-interactive:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}

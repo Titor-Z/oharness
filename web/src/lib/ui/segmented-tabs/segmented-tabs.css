@@ -1,0 +1,24 @@
+/* 例外样式：选中指示条的位移与表格布局的尺寸计算都依赖内联变量，
+   焦点圈需要令牌回退值，按 dsh 原规则落在此处。 */
+
+.tabs {
+  --segmented-tabs-inset: 4px;
+}
+
+.tabs[data-size="sm"] {
+  --segmented-tabs-inset: 2px;
+  border-radius: calc(var(--dsw-radius-md) + var(--segmented-tabs-inset));
+}
+
+.tab:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicator,
+  .tab {
+    transition: none;
+  }
+}

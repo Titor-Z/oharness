@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "./styles/dsh/base.css";
+@import "./styles/dsh/corner-shape.css";
+@import "./styles/dsh/design-platform.css";
+@import "./styles/dsh/focus.css";
+@import "./styles/dsh/onboarding.css";
+@import "./styles/dsh/scrollbar.css";
+@import "./styles/dsh/gradient-shadow-text.css";
+@import "./styles/dsh/shiki.css";
+@import "./styles/theme.css";
+@import "./styles/design-tokens.css";
+
+/*
+ * dsh 在运行时把用户字体设置写进这四个变量（由主题插件写入 body）。
+ * 我们的字体设置界面做出来之前，先把 dsh 的默认值固化在这里，
+ * 保证引用它们的样式有值可解析。
+ */
+body {
+  --dsh-font-family-text: var(--dsh-font-family-text-default);
+  --dsh-font-family-code: var(--dsh-font-family-code-default);
+  --dsh-content-font-size: 14px;
+  --dsh-code-font-size: 13px;
+}
+
+/*
+ * Tailwind 与 dsh 样式对齐所需的补充 utility。
+ * `corner-shape` 是 dsh 用来关闭超椭圆圆角的属性（Borders 4 草案），
+ * Tailwind 没有对应类，这里补一个。
+ */
+@utility corner-round {
+  corner-shape: round;
+}
+
+/*
+ * 页面基础：外壳需要满高才能让三栏贴住窗口。
+ * dsh 由 Web 宿主提供这层，我们这里自己声明（不属于设计系统）。
+ */
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+  -webkit-font-smoothing: antialiased;
+}

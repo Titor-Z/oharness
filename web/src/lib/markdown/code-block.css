@@ -1,0 +1,97 @@
+/* 代码块样式。取自 dsh `ui-primitives/markdown/CodeBlock.module.css`：
+   保留本组件实际用到的 .block / .bannerWrap / .banner / .infostring / .action /
+   .copyButton / .content / .plain 与 pre 相关规则，类名统一加 `cb-` 前缀。
+   diff、行号、card 工具栏三组规则当前没有对应结构，未纳入。 */
+
+.cb-block {
+  --dsl-code-block-banner-background-color: var(--dsw-alias-markdown-code-block-banner);
+  --dsl-code-block-border-radius: var(--dsw-radius-lg);
+  --dsl-code-block-banner-font: 11px/18px var(--dsw-font-family);
+  --dsl-code-block-content-font: var(--dsw-font-markdown-code-block);
+  --dsl-code-block-background: var(--dsw-alias-markdown-code-block);
+
+  position: relative;
+  margin: 16px 0;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsl-code-block-background);
+  border-radius: var(--dsl-code-block-border-radius);
+}
+
+.cb-block:not(:last-child) {
+  margin-bottom: 11px;
+}
+
+.cb-banner-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background-color: var(--dsw-alias-bg-base);
+  border-top-left-radius: var(--dsl-code-block-border-radius);
+  border-top-right-radius: var(--dsl-code-block-border-radius);
+}
+
+.cb-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  background: var(--dsl-code-block-banner-background-color);
+  font: var(--dsl-code-block-banner-font);
+  border-top-left-radius: var(--dsl-code-block-border-radius);
+  border-top-right-radius: var(--dsl-code-block-border-radius);
+}
+
+.cb-infostring {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cb-action {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.cb-copy {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background-color: rgb(255 255 255 / 0);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cb-block :where(pre) {
+  margin: 0 !important;
+  padding: 16px;
+  overflow-x: auto;
+  background: var(--dsl-code-block-background);
+  font: var(--dsl-code-block-content-font);
+  white-space: pre-wrap;
+  word-break: break-all;
+  border-bottom-left-radius: var(--dsl-code-block-border-radius);
+  border-bottom-right-radius: var(--dsl-code-block-border-radius);
+}
+
+/* shiki 会把主题背景写成行内样式，这里归到仓库令牌。 */
+.cb-block :where(pre.shiki) {
+  background: var(--dsl-code-block-background) !important;
+}
+
+.cb-block :where(pre) code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+
+.cb-plain {
+  color: var(--dsw-alias-label-primary);
+}

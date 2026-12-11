@@ -1,0 +1,12 @@
+[package]
+name = "oharness-serve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+oharness-core = { path = "../oharness-core" }
+oharness-cost = { path = "../oharness-cost" }
+serde = { workspace = true }
+serde_json.workspace = true

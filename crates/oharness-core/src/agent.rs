@@ -1,0 +1,499 @@
+//! agent 循环。
+//!
+//! 一轮 = 一次用户输入；一步 = 一次模型请求加它触发的工具调用。
+//! 每产生一条消息立即追加到事件日志，崩溃后可从日志恢复。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::RwLock;
+
+use serde_json::Value;
+
+use crate::event::ContentBlock;
+use crate::event::Message;
+use crate::event::NewSession;
+use crate::event::SessionEntry;
+use crate::event::SessionLog;
+use crate::event::Usage;
+use crate::event::now_millis;
+use crate::llm::{self, ProviderConfig};
+use crate::model::Binding;
+use crate::policy::Policy;
+use crate::prompt::{PromptConfig, build_sections, render_sections};
+use crate::sessions;
+use crate::tool::ToolRegistry;
+use crate::tools::{builtin_tools, render_tools};
+use crate::turn_event::TurnEvent;
+
+/// agent 运行配置。
+pub struct AgentConfig {
+    /// 初始 provider 连接配置。
+    pub provider: ProviderConfig,
+    /// 初始思考档。
+    pub thinking_level: String,
+    /// 工作目录，工具在此目录执行。
+    pub cwd: PathBuf,
+    /// 会话日志目录。
+    pub session_dir: PathBuf,
+    /// 系统提示词配置。
+    pub prompt: PromptConfig,
+    /// 工具审批规则。
+    pub policy: Policy,
+    /// 规则对应的策略名；会话内切换以它为准。
+    pub policy_name: String,
+}
+
+/// 会话当前使用的 provider 与思考档；切换只改这里，从下一次请求生效。
+#[derive(Clone)]
+pub struct Runtime {
+    /// 当前模型连接配置（含 provider_id 与模型 id）。
+    pub provider: ProviderConfig,
+    /// 当前思考档。
+    pub thinking_level: String,
+    /// 当前审批规则；工具调用按它逐次判定，不缓存注册表。
+    pub policy: Policy,
+    /// 规则对应的策略名，用于事件与接口；命令行自定义规则为 `custom`。
+    pub policy_name: String,
+}
+
+impl Runtime {
+    /// 对外暴露的绑定三元组。
+    pub fn binding(&self) -> Binding {
+        Binding {
+            provider: self.provider.provider_id.clone(),
+            model: self.provider.model.clone(),
+            thinking_level: self.thinking_level.clone(),
+        }
+    }
+}
+
+/// 单步用量。
+pub struct StepUsage {
+    /// 发生时间，epoch 毫秒。
+    pub ts_millis: u64,
+    /// 未命中 token。
+    pub input_miss: u64,
+    /// 命中 token。
+    pub input_hit: u64,
+    /// 输出 token。
+    pub output: u64,
+    /// 该步使用的模型。
+    pub model: String,
+    /// 各部分的字符数：system、tools、history、tool_outputs、user。
+    pub composition_chars: [usize; 5],
+}
+
+/// 一轮的统计。
+pub struct TurnSummary {
+    /// 步数。
+    pub steps: usize,
+    /// 本轮累计用量。
+    pub usage: Usage,
+    /// 最终回复文本。仅在没有工具调用时产生。
+    pub reply: String,
+    /// 逐步用量，用于逐轮记账。
+    pub step_details: Vec<StepUsage>,
+}
+
+/// agent 实例。
+pub struct Agent {
+    config: AgentConfig,
+    log: SessionLog,
+    entries: Vec<SessionEntry>,
+    /// 当前绑定，与 HTTP 切换接口共享。
+    runtime: Arc<RwLock<Runtime>>,
+}
+
+impl Agent {
+    /// 新建会话。
+    pub fn create(config: AgentConfig) -> Result<Self, String> {
+        let header = NewSession {
+            cwd: config.cwd.to_string_lossy().to_string(),
+            workspace: sessions::workspace_key(&config.cwd),
+            provider: config.provider.provider_id.clone(),
+            model: config.provider.model.clone(),
+            reasoning_effort: config.thinking_level.clone(),
+        };
+        let (log, header) = SessionLog::create(&config.session_dir, &header)?;
+        let runtime = Arc::new(RwLock::new(Runtime {
+            provider: config.provider.clone(),
+            thinking_level: config.thinking_level.clone(),
+            policy: config.policy.clone(),
+            policy_name: config.policy_name.clone(),
+        }));
+        Ok(Self {
+            config,
+            log,
+            entries: vec![header],
+            runtime,
+        })
+    }
+
+    /// 从已有日志恢复会话。
+    pub fn resume(config: AgentConfig, path: &Path) -> Result<Self, String> {
+        let entries = SessionLog::read(path)?;
+        let log = SessionLog::open(path);
+        let runtime = Arc::new(RwLock::new(Runtime {
+            provider: config.provider.clone(),
+            thinking_level: config.thinking_level.clone(),
+            policy: config.policy.clone(),
+            policy_name: config.policy_name.clone(),
+        }));
+        Ok(Self {
+            config,
+            log,
+            entries,
+            runtime,
+        })
+    }
+
+    /// 把当前绑定与切换接口共享。
+    pub fn runtime(&self) -> Arc<RwLock<Runtime>> {
+        Arc::clone(&self.runtime)
+    }
+
+    /// 当前绑定的快照。
+    pub fn snapshot(&self) -> Runtime {
+        match self.runtime.read() {
+            Ok(runtime) => runtime.clone(),
+            Err(error) => error.into_inner().clone(),
+        }
+    }
+
+    /// 当前绑定三元组。
+    pub fn binding(&self) -> Binding {
+        self.snapshot().binding()
+    }
+
+    /// 切换审批策略；与当前相同时不写事件。
+    pub fn set_policy(&self, choice: crate::config::Policy) -> Result<String, String> {
+        let mut runtime = self
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        if runtime.policy_name == choice.name() {
+            return Ok(runtime.policy_name.clone());
+        }
+        self.log.append(&SessionEntry::PolicyChange {
+            timestamp: now_millis(),
+            policy: choice.name().to_string(),
+        })?;
+        runtime.policy = Policy::for_choice(&choice);
+        runtime.policy_name = choice.name().to_string();
+        Ok(runtime.policy_name.clone())
+    }
+
+    /// 切换模型；同模型重复调用不写事件。
+    pub fn set_model(&self, provider: ProviderConfig) -> Result<Binding, String> {
+        let mut runtime = self
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        let changed = runtime.provider.provider_id != provider.provider_id
+            || runtime.provider.model != provider.model;
+        if changed {
+            self.log.append(&SessionEntry::ModelChange {
+                timestamp: now_millis(),
+                provider: provider.provider_id.clone(),
+                model_id: provider.model.clone(),
+            })?;
+        }
+        runtime.provider = provider;
+        Ok(runtime.binding())
+    }
+
+    /// 切换思考档；同档重复调用不写事件。
+    pub fn set_thinking_level(&self, provider: ProviderConfig) -> Result<Binding, String> {
+        let mut runtime = self
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        let level = provider.reasoning_effort.clone();
+        if runtime.thinking_level != level {
+            self.log.append(&SessionEntry::ThinkingLevelChange {
+                timestamp: now_millis(),
+                level: level.clone(),
+            })?;
+        }
+        runtime.provider = provider;
+        runtime.thinking_level = level;
+        Ok(runtime.binding())
+    }
+
+    /// 日志路径。
+    pub fn log_path(&self) -> &Path {
+        self.log.path()
+    }
+
+    /// 当前历史消息条数。
+    pub fn message_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry, SessionEntry::Message { .. }))
+            .count()
+    }
+
+    /// 执行一轮对话。`on_event` 收到正文、思考与工具执行的增量。
+    pub fn run_turn(
+        &mut self,
+        input: &str,
+        on_event: &mut dyn FnMut(TurnEvent<'_>),
+    ) -> Result<TurnSummary, String> {
+        self.push(Message::User {
+            content: vec![ContentBlock::Text {
+                text: input.to_string(),
+            }],
+        })?;
+
+        let system_prompt = render_sections(&build_sections(&self.config.prompt));
+        let mut total = Usage::default();
+        let mut step_details: Vec<StepUsage> = Vec::new();
+
+        // 不设步数上限：交互式会话由人随时打断，循环开销按请求计费。
+        #[allow(clippy::infinite_loop)]
+        let mut step = 0usize;
+        loop {
+            step += 1;
+            // 每一步都重新读绑定：中途切模型 / 改思考档从下一步生效。
+            let runtime = self.snapshot();
+            let provider = &runtime.provider;
+            let messages = llm::build_messages_for(&self.entries, &system_prompt, &provider.compat);
+            let tools = render_tools(&builtin_tools(), provider.compat.supports_strict_mode());
+            let completion = llm::stream_completion(provider, &messages, &tools, on_event)?;
+            accumulate(&mut total, &completion.usage);
+            step_details.push(StepUsage {
+                ts_millis: now_millis().parse().unwrap_or(0),
+                input_miss: completion.usage.input,
+                input_hit: completion.usage.cache_read,
+                output: completion.usage.output,
+                model: provider.model.clone(),
+                composition_chars: self.breakdown(&system_prompt, &tools),
+            });
+
+            self.push(Message::Assistant {
+                content: completion.content.clone(),
+                provider: provider.provider_id.clone(),
+                model: provider.model.clone(),
+                usage: completion.usage.clone(),
+                stop_reason: completion.stop_reason.clone(),
+                thinking_level: Some(runtime.thinking_level.clone()),
+            })?;
+
+            let calls = tool_calls(&completion.content);
+            if calls.is_empty() {
+                return Ok(TurnSummary {
+                    steps: step,
+                    usage: total,
+                    reply: text_of(&completion.content),
+                    step_details,
+                });
+            }
+
+            for (id, name, arguments) in calls {
+                // 参数是 JSON 值，事件里给原始文本，前端按工具名自行取字段。
+                let arguments_text = arguments.to_string();
+                on_event(TurnEvent::ToolStart {
+                    id: &id,
+                    name: &name,
+                    arguments: &arguments_text,
+                });
+                let outcome =
+                    ToolRegistry::new(runtime.policy.clone()).execute(&name, &arguments, &self.config.cwd);
+                on_event(TurnEvent::ToolEnd {
+                    id: &id,
+                    name: &name,
+                    is_error: outcome.is_error,
+                    output: &outcome.content,
+                });
+                self.push(Message::ToolResult {
+                    tool_call_id: id,
+                    tool_name: name,
+                    content: vec![ContentBlock::Text {
+                        text: outcome.content,
+                    }],
+                    is_error: outcome.is_error,
+                })?;
+            }
+        }
+
+    }
+
+    /// 统计各部分字符数，供 token 分摊使用。
+    fn breakdown(&self, system_prompt: &str, tools: &Value) -> [usize; 5] {
+        let tools_chars = serde_json::to_string(tools)
+            .map(|text| text.len())
+            .unwrap_or(0);
+        let mut history = 0usize;
+        let mut tool_outputs = 0usize;
+        let mut user = 0usize;
+        for entry in &self.entries {
+            let SessionEntry::Message { message, .. } = entry else {
+                continue;
+            };
+            match message {
+                Message::User { content } => user += text_len(content),
+                Message::Assistant { content, .. } => history += text_len(content),
+                Message::ToolResult { content, .. } => tool_outputs += text_len(content),
+            }
+        }
+        [
+            system_prompt.len(),
+            tools_chars,
+            history,
+            tool_outputs,
+            user,
+        ]
+    }
+
+    /// 追加一条消息事件。
+    fn push(&mut self, message: Message) -> Result<(), String> {
+        let entry = SessionEntry::Message {
+            timestamp: now_millis(),
+            message,
+        };
+        self.log.append(&entry)?;
+        self.entries.push(entry);
+        Ok(())
+    }
+}
+
+/// 内容块文本总长度。
+fn text_len(content: &[ContentBlock]) -> usize {
+    content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => text.len(),
+            ContentBlock::Thinking { thinking } => thinking.len(),
+            ContentBlock::ToolCall { arguments, .. } => arguments.to_string().len(),
+        })
+        .sum()
+}
+
+/// 累加用量。
+fn accumulate(total: &mut Usage, usage: &Usage) {
+    total.input += usage.input;
+    total.output += usage.output;
+    total.cache_read += usage.cache_read;
+    total.cache_write += usage.cache_write;
+}
+
+/// 提取工具调用三元组。
+fn tool_calls(content: &[ContentBlock]) -> Vec<(String, String, Value)> {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+            } => Some((id.clone(), name.clone(), arguments.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 拼接文本块。
+fn text_of(content: &[ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<&str>>()
+        .join("")
+}
+
+/// 从日志推导当前绑定：最后一次 `model_change` / `thinking_level_change` 优先，
+/// 其次会话头，都没有时返回 `None`。
+/// 从日志里取最后一条审批策略变更。
+pub fn policy_from(entries: &[SessionEntry]) -> Option<crate::config::Policy> {
+    entries.iter().rev().find_map(|entry| match entry {
+        SessionEntry::PolicyChange { policy, .. } => crate::config::Policy::by_name(policy),
+        _ => None,
+    })
+}
+
+pub fn binding_from(entries: &[SessionEntry]) -> Option<Binding> {
+    let mut binding: Option<Binding> = None;
+    for entry in entries {
+        match entry {
+            SessionEntry::Session {
+                provider,
+                model,
+                reasoning_effort,
+                ..
+            } if !provider.is_empty() && !model.is_empty() => {
+                let level = match reasoning_effort.trim().is_empty() {
+                    true => crate::model::default_thinking_level(),
+                    false => reasoning_effort.clone(),
+                };
+                binding = Some(Binding {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    thinking_level: level,
+                });
+            }
+            SessionEntry::ModelChange {
+                provider, model_id, ..
+            } => {
+                let level = binding
+                    .as_ref()
+                    .map(|current| current.thinking_level.clone())
+                    .unwrap_or_else(crate::model::default_thinking_level);
+                binding = Some(Binding {
+                    provider: provider.clone(),
+                    model: model_id.clone(),
+                    thinking_level: level,
+                });
+            }
+            SessionEntry::ThinkingLevelChange { level, .. } => {
+                if let Some(current) = binding.as_mut() {
+                    current.thinking_level = level.clone();
+                }
+            }
+            SessionEntry::Message { .. } => {}
+            SessionEntry::PolicyChange { .. } => {}
+            SessionEntry::Session { .. } => {}
+        }
+    }
+    binding
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 工具调用提取必须保持顺序。
+    #[test]
+    fn tool_calls_are_extracted() {
+        let content = vec![
+            ContentBlock::Text {
+                text: "先看看".to_string(),
+            },
+            ContentBlock::ToolCall {
+                id: "c1".to_string(),
+                name: "bash".to_string(),
+                arguments: json!({"command":"ls"}),
+            },
+        ];
+        let calls = tool_calls(&content);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "bash");
+    }
+
+    /// 文本拼接不插入分隔符。
+    #[test]
+    fn text_is_concatenated() {
+        let content = vec![
+            ContentBlock::Text {
+                text: "a".to_string(),
+            },
+            ContentBlock::Text {
+                text: "b".to_string(),
+            },
+        ];
+        assert_eq!(text_of(&content), "ab");
+    }
+}

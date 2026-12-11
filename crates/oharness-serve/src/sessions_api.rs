@@ -1,0 +1,794 @@
+//! 会话管理：多会话运行时、模型/思考档切换、列表与历史。
+//!
+//! 会话正文是 JSONL 事件日志；索引是派生数据，抢不到 `.nodb` 锁时降级为目录扫描。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use serde_json::{Value, json};
+
+use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, policy_from};
+use oharness_core::config::Config;
+use oharness_core::config::Policy as PolicyChoice;
+use oharness_core::event::{ContentBlock, Message, SessionEntry, SessionLog};
+use oharness_core::llm::ProviderConfig;
+use oharness_core::model::{self, Binding, ModelBinding};
+use oharness_core::turn_event::TurnEvent;
+use oharness_core::policy::Policy;
+use oharness_core::prompt::{DocsPaths, PromptConfig};
+use oharness_core::session_index::{self, Index};
+use oharness_core::session_meta::{self, SessionMeta};
+use oharness_core::sessions;
+use oharness_cost::price::PricingTable;
+use oharness_cost::quote::{TurnQuote, default_pricing_path, quote_turn};
+
+/// 一轮对外的汇总。
+pub struct TurnOutcome {
+    /// 步数。
+    pub steps: usize,
+    /// 本轮费用（元）。
+    pub turn_total: f64,
+    /// 会话累计费用（元）。
+    pub session_total: f64,
+    /// 本轮缓存命中率，0~1。
+    pub cache_hit_rate: f64,
+    /// 本轮输入 token 总数（未命中 + 命中）。
+    pub input_tokens: u64,
+    /// 本轮命中缓存的输入 token。
+    pub cached_tokens: u64,
+    /// 本轮输出 token。
+    pub output_tokens: u64,
+}
+
+/// 一个已在内存里的会话。
+struct State {
+    /// 当前绑定，供切换接口直接读写（不阻塞正在跑的轮次）。
+    runtime: Arc<RwLock<Runtime>>,
+    /// 日志句柄，用于追加切换事件。
+    log: SessionLog,
+    /// agent 本体，同一会话的轮次在此串行。
+    turn: Mutex<Agent>,
+    /// 本进程内累计费用。
+    total: Mutex<f64>,
+}
+
+/// 会话注册表。
+pub struct Sessions {
+    /// 会话根目录。
+    root: PathBuf,
+    /// 索引；打开失败时为 `None`（降级为目录扫描）。
+    index: Mutex<Option<Index>>,
+    /// 已加载的会话。
+    states: Mutex<HashMap<String, Arc<State>>>,
+}
+
+/// 进程内唯一的注册表。
+static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+
+/// 取全局注册表；首次调用时准备目录、索引并做一次增量对齐。
+pub fn global() -> Result<&'static Sessions, String> {
+    if let Some(existing) = SESSIONS.get() {
+        return Ok(existing);
+    }
+    let config = Config::load()?;
+    let root = config.paths.sessions_dir();
+    let cwd = std::env::current_dir().map_err(|error| format!("取当前目录失败：{error}"))?;
+    sessions::prepare(&root, &cwd)?;
+    if let Err(error) = sessions::migrate_legacy(&root, &cwd) {
+        eprintln!("旧会话迁移失败：{error}");
+    }
+    let index = match Index::open(&root) {
+        Ok(index) => {
+            if let Err(error) = index.reconcile(&root) {
+                eprintln!("会话索引对齐失败：{error}");
+            }
+            Some(index)
+        }
+        Err(error) => {
+            eprintln!("会话索引不可用，降级为目录扫描：{error}");
+            None
+        }
+    };
+    Ok(SESSIONS.get_or_init(|| Sessions {
+        root,
+        index: Mutex::new(index),
+        states: Mutex::new(HashMap::new()),
+    }))
+}
+
+impl Sessions {
+    /// 会话根目录。
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// 新建会话，返回摘要。
+    pub fn create(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        cwd: Option<&str>,
+        thinking_level: Option<&str>,
+        policy: Option<&str>,
+    ) -> Result<Value, String> {
+        let config = Config::load()?;
+        let choice = match policy {
+            Some(name) => {
+                PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?
+            }
+            None => config.agent.policy.clone(),
+        };
+        let cwd = match cwd {
+            Some(value) if !value.trim().is_empty() => PathBuf::from(value),
+            _ => std::env::current_dir().map_err(|error| format!("取当前目录失败：{error}"))?,
+        };
+        if !cwd.is_dir() {
+            return Err(format!("工作目录不存在：{}", cwd.display()));
+        }
+        // 界面给了思考档就用它（在阶梯内即可，具体模型不支持时由 `fit_level` 夹取），
+        // 否则用环境变量 / 内置默认。
+        let level = match thinking_level {
+            Some(level) if model::is_effort_level(level) => level.trim().to_string(),
+            _ => default_level(),
+        };
+        let mut binding = match (provider, model) {
+            (Some(provider), Some(model)) => Binding {
+                provider: provider.to_string(),
+                model: model.to_string(),
+                thinking_level: level.clone(),
+            },
+            (Some(provider), None) => {
+                let table = model::provider_table(&config)?;
+                let provider_entry = table
+                    .get(provider)
+                    .ok_or_else(|| format!("未知供应商 {provider}"))?;
+                let first = provider_entry
+                    .models
+                    .first()
+                    .ok_or_else(|| format!("供应商 {provider} 没有模型"))?;
+                Binding {
+                    provider: provider.to_string(),
+                    model: first.id.clone(),
+                    thinking_level: level.clone(),
+                }
+            }
+            _ => default_binding(&config)?,
+        };
+        // 供应商 / 模型走默认路径时也要带上界面选的思考档。
+        binding.thinking_level = level;
+
+        let session_dir = sessions::prepare(&self.root, &cwd)?;
+        let agent_config = self.agent_config(&config, &binding, choice.clone(), &cwd, &session_dir)?;
+        let agent = Agent::create(agent_config)?;
+        // 会话级策略落进日志：重开、回放、换界面都读得到（同值也要记一条，否则回读为空）。
+        let path = agent.log_path().to_path_buf();
+        SessionLog::open(&path).append(&SessionEntry::PolicyChange {
+            timestamp: oharness_core::event::now_millis(),
+            policy: choice.name().to_string(),
+        })?;
+        self.register(agent, &path);
+        self.refresh(&path);
+        self.describe(&path)
+    }
+
+    /// 列出会话摘要，按 `updatedAt` 倒序。
+    pub fn list(&self, workspace: Option<&str>, include_archived: bool) -> Result<Value, String> {
+        let items = match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.list(workspace, include_archived)?,
+                None => fallback_list(&self.root, workspace, include_archived)?,
+            },
+            Err(_) => return Err("索引锁不可用".to_string()),
+        };
+        // 空会话（还没跑过任何一轮）不进列表；按 id 仍可打开。
+        let mut kept = Vec::new();
+        for item in items {
+            if item.message_count == 0 {
+                continue;
+            }
+            // 日志被外部删除后索引会留下幽灵行：这里顺手摘掉。
+            if sessions::find_log(&self.root, &item.id)?.is_none() {
+                if let Ok(guard) = self.index.lock()
+                    && let Some(index) = guard.as_ref()
+                {
+                    let _ = index.remove(&item.id);
+                }
+                continue;
+            }
+            kept.push(item);
+        }
+        Ok(json!(kept))
+    }
+
+    /// 删除一个会话：日志、标题与归档标记一并清掉，索引同步移除。
+    pub fn delete(&self, id: &str) -> Result<Value, String> {
+        let Some((path, _key, _workspace)) = sessions::find_log(&self.root, id)? else {
+            return Err(format!("会话不存在：{id}"));
+        };
+        if let Ok(guard) = self.index.lock()
+            && let Some(index) = guard.as_ref()
+        {
+            let _ = index.remove(id);
+        }
+        for path in [
+            path.clone(),
+            session_meta::title_marker(&path),
+            session_meta::archive_marker(&path),
+        ] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("删除 {} 失败：{error}", path.display())),
+            }
+        }
+        Ok(json!({ "deleted": id }))
+    }
+
+    /// 增量对齐索引（外部写入日志后调用）。
+    pub fn reconcile(&self) -> Result<usize, String> {
+        match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.reconcile(&self.root),
+                None => Ok(0),
+            },
+            Err(_) => Err("索引锁不可用".to_string()),
+        }
+    }
+
+    /// 读取单个会话：摘要 + 历史消息。
+    pub fn get(&self, id: &str) -> Result<Value, String> {
+        let Some((path, key, workspace_path)) = sessions::find_log(&self.root, id)? else {
+            return Err(format!("会话不存在：{id}"));
+        };
+        let meta = match self.index.lock() {
+            Ok(guard) => match guard
+                .as_ref()
+                .and_then(|index| index.get(id).ok().flatten())
+            {
+                Some(meta) => meta,
+                None => session_meta::scan(&path, &key, &workspace_path)?,
+            },
+            Err(_) => session_meta::scan(&path, &key, &workspace_path)?,
+        };
+        let entries = SessionLog::read(&path)?;
+        Ok(json!({ "meta": meta, "messages": history(&entries) }))
+    }
+
+    /// 改名。
+    pub fn rename(&self, id: &str, title: &str) -> Result<Value, String> {
+        let meta = match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.rename(id, title)?,
+                None => fallback_rename(&self.root, id, title)?,
+            },
+            Err(_) => return Err("索引锁不可用".to_string()),
+        };
+        meta.map(|meta| json!(meta))
+            .ok_or_else(|| format!("会话不存在：{id}"))
+    }
+
+    /// 归档或取消归档。
+    pub fn archive(&self, id: &str, archived: bool) -> Result<Value, String> {
+        let meta = match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.set_archived(id, archived)?,
+                None => fallback_archive(&self.root, id, archived)?,
+            },
+            Err(_) => return Err("索引锁不可用".to_string()),
+        };
+        meta.map(|meta| json!(meta))
+            .ok_or_else(|| format!("会话不存在：{id}"))
+    }
+
+    /// 切换模型；从下一次请求生效。
+    pub fn switch_model(&self, id: &str, provider: &str, model_id: &str) -> Result<Value, String> {
+        let state = self.ensure(id)?;
+        let config = Config::load()?;
+        let level = state
+            .runtime
+            .read()
+            .map(|runtime| runtime.thinking_level.clone())
+            .unwrap_or_else(|_| default_level());
+        let provider_config = self.provider_config(
+            &config,
+            &Binding {
+                provider: provider.to_string(),
+                model: model_id.to_string(),
+                thinking_level: level,
+            },
+        )?;
+        // 新模型可能不接受旧档位：把夹取结果写回会话，界面才不会显示成旧档。
+        let fitted = provider_config.reasoning_effort.clone();
+        let current = state
+            .runtime
+            .read()
+            .map(|runtime| runtime.thinking_level.clone())
+            .unwrap_or_default();
+        if fitted != current {
+            state.log.append(&SessionEntry::ThinkingLevelChange {
+                timestamp: oharness_core::event::now_millis(),
+                level: fitted.clone(),
+            })?;
+        }
+        self.apply_model(&state, provider_config)
+    }
+
+    /// 切换思考档；从下一次请求生效。
+    pub fn switch_thinking(&self, id: &str, level: &str) -> Result<Value, String> {
+        if !model::is_effort_level(level) {
+            return Err(format!(
+                "未知思考档 {level}，可选：{}",
+                model::EFFORTS.join("、")
+            ));
+        }
+        let state = self.ensure(id)?;
+        let config = Config::load()?;
+        let binding = state
+            .runtime
+            .read()
+            .map(|runtime| runtime.binding())
+            .unwrap_or_else(|_| Binding {
+                provider: String::new(),
+                model: String::new(),
+                thinking_level: level.to_string(),
+            });
+        let provider_config = self.provider_config(
+            &config,
+            &Binding {
+                thinking_level: level.to_string(),
+                ..binding
+            },
+        )?;
+        // 落到模型真正支持的档上，并把夹取结果写进会话，避免界面显示与实际不符。
+        let level = provider_config.reasoning_effort.clone();
+        let result = self.apply_thinking(&state, provider_config, &level)?;
+        let path = state.log.path().to_path_buf();
+        self.refresh(&path);
+        Ok(result)
+    }
+
+    /// 切换审批策略；从下一轮生效并写入会话日志。
+    pub fn switch_policy(&self, id: &str, name: &str) -> Result<Value, String> {
+        let choice = PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?;
+        let state = self.ensure(id)?;
+        let agent = state
+            .turn
+            .lock()
+            .map_err(|_| "会话锁不可用".to_string())?;
+        agent.set_policy(choice)?;
+        drop(agent);
+        let path = state.log.path().to_path_buf();
+        self.refresh(&path);
+        let mut meta = self.describe(&path)?;
+        if let Some(map) = meta.as_object_mut() {
+            map.insert("policy".to_string(), json!(name));
+        }
+        Ok(meta)
+    }
+
+    /// 跑一轮。`id` 为空时新建一个会话再跑。
+    pub fn run(
+        &self,
+        id: Option<&str>,
+        text: &str,
+        sink: &mut dyn FnMut(TurnEvent<'_>),
+    ) -> Result<TurnOutcome, String> {
+        let id = match id {
+            Some(value) if !value.trim().is_empty() => value.to_string(),
+            _ => {
+                let created = self.create(None, None, None, None, None)?;
+                created
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            }
+        };
+        let state = self.ensure(&id)?;
+        let mut agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
+        let summary = agent.run_turn(text, sink)?;
+        let provider = state
+            .runtime
+            .read()
+            .map(|runtime| runtime.provider.provider_id.clone())
+            .unwrap_or_else(|_| "deepseek".to_string());
+        let quote = price(&provider, &summary.step_details);
+        let mut total = state.total.lock().map_err(|_| "费用锁不可用".to_string())?;
+        *total += quote.turn_total;
+        let session_total = *total;
+        let path = state.log.path().to_path_buf();
+        drop(agent);
+        drop(total);
+        self.refresh(&path);
+
+        Ok(TurnOutcome {
+            steps: summary.steps,
+            turn_total: quote.turn_total,
+            session_total,
+            cache_hit_rate: quote.cache_hit_rate,
+            input_tokens: summary
+                .step_details
+                .iter()
+                .map(|step| step.input_miss + step.input_hit)
+                .sum(),
+            cached_tokens: summary.step_details.iter().map(|step| step.input_hit).sum(),
+            output_tokens: summary.step_details.iter().map(|step| step.output).sum(),
+        })
+    }
+
+    /// 取（或恢复）一个会话。
+    fn ensure(&self, id: &str) -> Result<Arc<State>, String> {
+        if let Ok(guard) = self.states.lock()
+            && let Some(state) = guard.get(id)
+        {
+            return Ok(Arc::clone(state));
+        }
+        let Some((path, key, workspace_path)) = sessions::find_log(&self.root, id)? else {
+            return Err(format!("会话不存在：{id}"));
+        };
+        let config = Config::load()?;
+        let entries = SessionLog::read(&path)?;
+        let binding = binding_from(&entries).unwrap_or(default_binding(&config)?);
+        let cwd = session_cwd(&entries, &self.root).unwrap_or_else(|| {
+            if workspace_path.is_empty() {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                PathBuf::from(&workspace_path)
+            }
+        });
+        let session_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| {
+            self.root
+                .join(if key.is_empty() { "default" } else { &key })
+        });
+        let choice = policy_from(&entries).unwrap_or_else(|| config.agent.policy.clone());
+        let agent_config = self.agent_config(&config, &binding, choice, &cwd, &session_dir)?;
+        let agent = Agent::resume(agent_config, &path)?;
+        Ok(self.register(agent, &path))
+    }
+
+    /// 把 agent 放进注册表，返回共享状态。
+    fn register(&self, agent: Agent, path: &Path) -> Arc<State> {
+        let state = Arc::new(State {
+            runtime: agent.runtime(),
+            log: SessionLog::open(path),
+            turn: Mutex::new(agent),
+            total: Mutex::new(0.0),
+        });
+        if let Some(id) = path.file_stem().and_then(|value| value.to_str())
+            && let Ok(mut guard) = self.states.lock()
+        {
+            guard.insert(id.to_string(), Arc::clone(&state));
+        }
+        state
+    }
+
+    /// 写绑定 + 追加事件（不取轮次锁）。
+    fn apply_model(&self, state: &State, provider: ProviderConfig) -> Result<Value, String> {
+        let mut runtime = state
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        let changed = runtime.provider.provider_id != provider.provider_id
+            || runtime.provider.model != provider.model;
+        if changed {
+            state.log.append(&SessionEntry::ModelChange {
+                timestamp: oharness_core::event::now_millis(),
+                provider: provider.provider_id.clone(),
+                model_id: provider.model.clone(),
+            })?;
+        }
+        runtime.provider = provider;
+        let binding = runtime.binding();
+        drop(runtime);
+        let path = state.log.path().to_path_buf();
+        self.refresh(&path);
+        Ok(json!(binding))
+    }
+
+    /// 写思考档 + 追加事件。
+    fn apply_thinking(
+        &self,
+        state: &State,
+        provider: ProviderConfig,
+        level: &str,
+    ) -> Result<Value, String> {
+        let mut runtime = state
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        if runtime.thinking_level != level {
+            state.log.append(&SessionEntry::ThinkingLevelChange {
+                timestamp: oharness_core::event::now_millis(),
+                level: level.to_string(),
+            })?;
+        }
+        runtime.provider = provider;
+        runtime.thinking_level = level.to_string();
+        Ok(json!(runtime.binding()))
+    }
+
+    /// 组装 provider 连接配置。
+    fn provider_config(
+        &self,
+        config: &Config,
+        binding: &Binding,
+    ) -> Result<ProviderConfig, String> {
+        let mut resolved = model::resolve(
+            config,
+            &ModelBinding {
+                provider: binding.provider.clone(),
+                model: binding.model.clone(),
+            },
+        )?;
+        if resolved.provider.api_key.trim().is_empty()
+            && let Ok(key) = std::env::var("OHARNESS_API_KEY")
+        {
+            resolved.provider.api_key = key;
+        }
+        let mut provider = ProviderConfig::from_resolved(&resolved, &binding.thinking_level)?;
+        // 档位必须落在模型声明的集合里：切模型后旧档可能不被新模型接受。
+        provider.reasoning_effort = provider.fit_level(&binding.thinking_level);
+        provider.thinking = resolved.model.reasoning && provider.reasoning_effort != "none";
+        Ok(provider)
+    }
+
+    /// 组装 agent 配置。
+    fn agent_config(
+        &self,
+        config: &Config,
+        binding: &Binding,
+        choice: PolicyChoice,
+        cwd: &Path,
+        session_dir: &Path,
+    ) -> Result<AgentConfig, String> {
+        let provider = self.provider_config(config, binding)?;
+        let policy = Policy::for_choice(&choice);
+        let docs_root = config.paths.docs_root.clone();
+        Ok(AgentConfig {
+            provider,
+            thinking_level: binding.thinking_level.clone(),
+            cwd: cwd.to_path_buf(),
+            session_dir: session_dir.to_path_buf(),
+            prompt: PromptConfig {
+                cwd: cwd.to_string_lossy().to_string(),
+                docs: DocsPaths {
+                    readme: join(&docs_root, "README.md"),
+                    docs: join(&docs_root, "docs"),
+                    examples: join(&docs_root, "examples"),
+                },
+                model: None,
+                include_docs: !docs_root.is_empty(),
+            },
+            policy,
+            policy_name: choice.name().to_string(),
+        })
+    }
+
+    /// 重新扫描一份日志并写索引；失败只告警。
+    fn refresh(&self, path: &Path) {
+        let Some(id) = path.file_stem().and_then(|value| value.to_str()) else {
+            return;
+        };
+        let Ok(Some((_, key, workspace_path))) = sessions::find_log(&self.root, id) else {
+            return;
+        };
+        let Ok(meta) = session_meta::scan(path, &key, &workspace_path) else {
+            return;
+        };
+        if let Ok(guard) = self.index.lock()
+            && let Some(index) = guard.as_ref()
+            && let Err(error) = index.upsert(&meta)
+        {
+            eprintln!("会话索引更新失败：{error}");
+        }
+    }
+
+    /// 从一份日志生成摘要。
+    fn describe(&self, path: &Path) -> Result<Value, String> {
+        let Some(id) = path.file_stem().and_then(|value| value.to_str()) else {
+            return Err("会话路径异常".to_string());
+        };
+        let Some((_, key, workspace_path)) = sessions::find_log(&self.root, id)? else {
+            return Err(format!("会话不存在：{id}"));
+        };
+        Ok(json!(session_meta::scan(path, &key, &workspace_path)?))
+    }
+}
+
+/// 用自有计价表给本轮各步估价；价表缺失时费用记为 0。
+fn price(provider: &str, steps: &[oharness_core::agent::StepUsage]) -> TurnQuote {
+    let table = default_pricing_path()
+        .as_deref()
+        .and_then(|path| PricingTable::load(path).ok());
+    quote_turn(table.as_ref(), provider, steps)
+}
+
+/// 默认思考档：环境变量优先，其次内置默认。
+fn default_level() -> String {
+    std::env::var("OHARNESS_REASONING_EFFORT").unwrap_or_else(|_| model::default_thinking_level())
+}
+
+/// 配置里的默认绑定。
+fn default_binding(config: &Config) -> Result<Binding, String> {
+    let resolved = model::resolve_default(config)?;
+    Ok(Binding {
+        provider: resolved.provider_id,
+        model: resolved.model.id,
+        thinking_level: default_level(),
+    })
+}
+
+/// 会话头里的工作目录；无效时返回 `None`。
+fn session_cwd(entries: &[SessionEntry], root: &Path) -> Option<PathBuf> {
+    entries.iter().find_map(|entry| match entry {
+        // 老文件把头里的 cwd 误写成会话目录，落在会话根目录下的一律视为无效。
+        SessionEntry::Session { cwd, .. }
+            if Path::new(cwd).is_dir() && !Path::new(cwd).starts_with(root) =>
+        {
+            Some(PathBuf::from(cwd))
+        }
+        _ => None,
+    })
+}
+
+/// 事件日志转前端可渲染的历史消息。
+///
+/// 助手消息除正文外还带思考文本与该步的工具调用（结果按 `toolCallId` 挂回），
+/// 工具结果不再单列：它们只作为过程行的一部分出现。
+fn history(entries: &[SessionEntry]) -> Value {
+    let results = tool_results(entries);
+    let mut messages = Vec::new();
+    for entry in entries {
+        let SessionEntry::Message { timestamp, message } = entry else {
+            continue;
+        };
+        let time = timestamp.parse::<u64>().unwrap_or(0);
+        match message {
+            Message::User { content } => messages.push(json!({
+                "role": "user",
+                "text": collect_text(content),
+                "time": time,
+            })),
+            Message::Assistant { content, usage, .. } => messages.push(json!({
+                "role": "assistant",
+                "text": collect_text(content),
+                "time": time,
+                "thinking": collect_thinking(content),
+                "toolCalls": tool_calls_of(content, &results),
+                "usage": {
+                    "input": usage.input + usage.cache_read,
+                    "cached": usage.cache_read,
+                    "output": usage.output,
+                },
+            })),
+            Message::ToolResult { .. } => {}
+        }
+    }
+    Value::Array(messages)
+}
+
+/// 工具结果表：调用 id → （结果正文，是否错误）。
+fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool)> {
+    let mut results = HashMap::new();
+    for entry in entries {
+        let SessionEntry::Message {
+            message: Message::ToolResult {
+                tool_call_id,
+                content,
+                is_error,
+                ..
+            },
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        results.insert(tool_call_id.clone(), (collect_text(content), *is_error));
+    }
+    results
+}
+
+/// 一条助手消息里的工具调用，带上各自的结果。
+fn tool_calls_of(
+    content: &[ContentBlock],
+    results: &HashMap<String, (String, bool)>,
+) -> Vec<Value> {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+            } => {
+                let (output, is_error) = results
+                    .get(id)
+                    .map(|(text, error)| (text.clone(), *error))
+                    .unwrap_or_default();
+                Some(json!({
+                    "id": id,
+                    "name": name,
+                    "arguments": arguments.to_string(),
+                    "output": output,
+                    "isError": is_error,
+                }))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 拼接思考块；没有思考时为空串。
+fn collect_thinking(content: &[ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Thinking { thinking } => Some(thinking.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<&str>>()
+        .join("\n\n")
+}
+
+/// 拼接文本块。
+fn collect_text(content: &[ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<&str>>()
+        .join("")
+}
+
+/// 路径拼接，空根直接返回空串。
+fn join(root: &str, name: &str) -> String {
+    match root.trim().is_empty() {
+        true => String::new(),
+        false => Path::new(root).join(name).to_string_lossy().to_string(),
+    }
+}
+
+/// 索引不可用时按目录扫描。
+fn fallback_list(
+    root: &Path,
+    workspace: Option<&str>,
+    include_archived: bool,
+) -> Result<Vec<SessionMeta>, String> {
+    let mut items = session_index::scan_root(root)?;
+    if let Some(key) = workspace {
+        items.retain(|item| item.workspace_key == key);
+    }
+    if !include_archived {
+        items.retain(|item| !item.archived);
+    }
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));
+    Ok(items)
+}
+
+/// 索引不可用时的改名。
+fn fallback_rename(root: &Path, id: &str, title: &str) -> Result<Option<SessionMeta>, String> {
+    let Some((path, key, workspace_path)) = sessions::find_log(root, id)? else {
+        return Ok(None);
+    };
+    let trimmed = title.trim();
+    session_meta::set_user_title(
+        &path,
+        match trimmed.is_empty() {
+            true => None,
+            false => Some(trimmed),
+        },
+    )?;
+    Ok(Some(session_meta::scan(&path, &key, &workspace_path)?))
+}
+
+/// 索引不可用时的归档。
+fn fallback_archive(root: &Path, id: &str, archived: bool) -> Result<Option<SessionMeta>, String> {
+    let Some((path, key, workspace_path)) = sessions::find_log(root, id)? else {
+        return Ok(None);
+    };
+    session_meta::set_archived(&path, archived)?;
+    Ok(Some(session_meta::scan(&path, &key, &workspace_path)?))
+}

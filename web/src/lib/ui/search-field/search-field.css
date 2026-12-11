@@ -1,0 +1,19 @@
+/* 例外样式：粗指针设备字号提到 16px，与 dsh 一致。 */
+@media (pointer: coarse) {
+  .input {
+    font-size: 16px;
+  }
+}
+
+/* 例外样式：清除按钮的 hover 只改底色，focus 圈向内收缩 2px。 */
+@media (hover: hover) {
+  .clear:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.clear:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid
+    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}

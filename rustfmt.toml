@@ -1,0 +1,5 @@
+# 依据 Google Rust Style Guide：行宽 100。
+# 十六进制字面量小写（hex_literal_case）在 rustfmt 中属 nightly 特性，
+# 故该规范以代码审查约束，见 AGENTS.md 第 2.5 节。
+max_width = 100
+edition = "2024"

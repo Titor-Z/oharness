@@ -1,0 +1,114 @@
+/* 过程行通用头：数字与结构照 dsh `ui-primitives/src/client/DisclosureRow.module.css`。
+   行高、图标盒、图标尺寸都跟着正文字号增量走，保证放大字号时图标不脱框。 */
+
+.disclosure {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.disclosure .header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.disclosure .row {
+  flex: 1 1 auto;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-width: 0;
+  color: var(--dsw-alias-label-tertiary);
+  transition: color 100ms ease;
+}
+
+.disclosure .row.expandable {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .disclosure .row:hover {
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+.disclosure .row.error,
+.disclosure .row.error:hover {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.disclosure .leading {
+  position: relative;
+  flex: none;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6px;
+  color: inherit;
+}
+
+.disclosure-idle,
+.disclosure-chevron {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 100ms ease;
+}
+
+.disclosure-chevron {
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .disclosure .row.expandable:hover .disclosure-idle {
+    opacity: 0;
+  }
+
+  .disclosure .row.expandable:hover .disclosure-chevron {
+    opacity: 1;
+  }
+}
+
+.disclosure .title {
+  flex: none;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: inherit;
+  font-weight: 400;
+}
+
+/* 折叠摘要在标题右侧：2×2 圆点分隔，13/24，单行省略。 */
+.disclosure .separator {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-caption);
+}
+
+.disclosure .summary {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disclosure .row,
+  .disclosure-idle,
+  .disclosure-chevron {
+    transition: none;
+  }
+}
