@@ -117,11 +117,9 @@
     max-width: calc(100vw - 48px);
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
-    /* 与 Modal 同一套玻璃面板材质。 */
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-panel);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
+    /* 对话框保持不透明，理由同 Modal：下面压的是黑色遮罩，半透明会发灰。 */
+    border: 0.5px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

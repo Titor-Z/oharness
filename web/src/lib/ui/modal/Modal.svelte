@@ -87,11 +87,14 @@
     flex-direction: column;
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
-    /* 玻璃面板：比菜单稍实一档，既压住下面的正文又保留背景轮廓。 */
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-panel);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
+    /*
+     * 对话框不能用半透明底：它下面是一层 `rgba(0,0,0,0.24)` 遮罩，不是页面白底。
+     * 白色 0.68 混上被遮罩压暗的背景会算出 rgb(233,234,234) 的灰，`backdrop-filter`
+     * 还会把遮罩的黑一起模糊成雾。所以对话框保持不透明（同 dsh 的 bg-layer-2），
+     * 玻璃质感只留给浮在内容上的小卡片（菜单、下拉）。
+     */
+    border: 0.5px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

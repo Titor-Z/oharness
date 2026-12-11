@@ -15,19 +15,18 @@
  *
  * dsh 靠 macOS 原生 vibrancy 模糊背景，因此把 `--dsw-specific-menu` 抬到 0.94 近乎不透明；
  * WebView 没有 vibrancy，只能用 CSS `backdrop-filter`，底必须真正半透明才看得见模糊。
- * 分两档：菜单更透（体积小、底下多为列表），对话框稍实（需要压住正文但保留背景轮廓）。
+ * 只用于浮在内容上的小卡片（菜单、下拉）。全屏对话框下面压着一层黑色遮罩，
+ * 半透明底会把遮罩的黑掺进来算成亮灰，因此对话框保持不透明（见 Modal.svelte）。
  * 饱和度抬到 180%，用透出来的底色补回层级的质感，否则单纯降低 alpha 会显得发灰。
  */
 :root {
   --glass-surface: rgba(252, 253, 254, 0.52);
-  --glass-panel: rgba(252, 253, 254, 0.68);
   --glass-border: rgba(255, 255, 255, 0.55);
   --glass-blur: blur(40px) saturate(180%);
 }
 
 body[data-ds-dark-theme] {
   --glass-surface: rgba(48, 49, 54, 0.48);
-  --glass-panel: rgba(48, 49, 54, 0.66);
   --glass-border: rgba(255, 255, 255, 0.09);
   --glass-blur: blur(40px) saturate(165%);
 }
