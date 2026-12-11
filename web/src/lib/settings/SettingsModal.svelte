@@ -117,7 +117,11 @@
     max-width: calc(100vw - 48px);
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
-    background: var(--dsw-alias-bg-layer-2);
+    /* 与 Modal 同一套玻璃面板材质。 */
+    border: 0.5px solid var(--color-glass-border);
+    background: var(--color-glass-panel);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

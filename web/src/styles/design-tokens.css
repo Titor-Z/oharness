@@ -43,12 +43,16 @@
   --color-elevated-fill: var(--dsw-alias-button-elevated-fill);
   --color-sidebar-glass: var(--dsw-specific-sidebar-glass-fill);
   --color-sidebar-glass-hover: var(--dsw-specific-sidebar-glass-hover);
+
   /*
-   * 弹出卡（左栏菜单、模型/权限菜单）的玻璃底。
+   * 浮层玻璃：菜单与对话框共用同一套语义名，具体透明度在 app.css 里按主题直给。
    * 不用 `--dsw-specific-menu`：dsh 在 macOS 有原生 vibrancy 负责模糊，把该变量改到 0.94
-   * 近乎不透明；我们是 WebView，只能靠 CSS `backdrop-filter`，需要真正半透明的底才能看见模糊。
+   * 近乎不透明；我们是 WebView，只能靠 CSS `backdrop-filter`，需要真正半透明的底才看得见模糊。
    */
-  --color-glass-surface: var(--dsw-menu-surface-fill);
+  --color-glass-surface: var(--glass-surface);
+  --color-glass-panel: var(--glass-panel);
+  --color-glass-border: var(--glass-border);
+  --glass-blur-value: var(--glass-blur);
   --color-business-tertiary: var(--dsw-alias-state-business-tertiary);
   --color-primary-bluish: var(--dsw-alias-label-primary-bluish);
 }

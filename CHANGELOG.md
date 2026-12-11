@@ -35,4 +35,4 @@
 - 左栏会话可删除（`DELETE /api/sessions/{id}`，连带清理日志与标记文件），列表自动摘掉源日志已消失的幽灵行，切走时丢弃未发消息的空会话。
 - 会话面三修：composer 改受控绑定（回车后清空）、流式增量按动画帧合并（逐字出现而非成批跳出）、转录区新增跟底滚动（阈值 25px，上滚即脱离）。
 - 修模型与权限两个菜单点外部不关闭：补 `pointerdown` 与 `Escape` 监听，按各自根元素判定内外。
-- 弹出卡统一玻璃拟态：新增 `--color-glass-surface`（半透明底）替掉近乎不透明的 `--dsw-specific-menu`，加发丝描边与 `-webkit-backdrop-filter`；覆盖左栏工作区菜单、会话菜单、模型菜单、权限菜单与 `Select` 菜单。
+- 浮层统一玻璃拟态并加深通透度：材质收成单一来源（`--glass-surface` 菜单、`--glass-panel` 对话框、`--glass-border`、`--glass-blur`，各带亮暗两套），替掉近乎不透明的 `--dsw-specific-menu` 与实色 `bg-layer-2`；覆盖左栏工作区菜单、会话菜单、模型菜单、权限菜单、`Select` 菜单、`Modal` 与 `SettingsModal`。

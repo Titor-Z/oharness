@@ -356,10 +356,10 @@
     min-width: 168px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    border: 0.5px solid var(--dsw-alias-border-l2);
+    border: 0.5px solid var(--color-glass-border);
     background: var(--color-glass-surface);
-    backdrop-filter: var(--dsw-menu-backdrop-filter);
-    -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     box-shadow: var(--dsw-elevation-prominent);
   }
 

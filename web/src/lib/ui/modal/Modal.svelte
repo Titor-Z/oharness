@@ -87,7 +87,11 @@
     flex-direction: column;
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
-    background: var(--dsw-alias-bg-layer-2);
+    /* 玻璃面板：比菜单稍实一档，既压住下面的正文又保留背景轮廓。 */
+    border: 0.5px solid var(--color-glass-border);
+    background: var(--color-glass-panel);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     box-shadow: var(--dsw-elevation-prominent);
   }
 
