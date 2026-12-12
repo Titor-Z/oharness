@@ -10,4 +10,5 @@ nodblite = { git = "https://github.com/Titor-Z/nosqlite", tag = "v0.7.2" }
 serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }

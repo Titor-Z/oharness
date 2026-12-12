@@ -12,6 +12,8 @@
   interface Props {
     /** 本轮耗时（ms）；没有耗时时只显示「已完成」。 */
     durationMs: number | null;
+    /** 本轮是否被用户中断；中断时不显示耗时。 */
+    cancelled?: boolean;
     /** 过程行是否可折叠。 */
     foldable: boolean;
     /** 当前是否展开。 */
@@ -20,13 +22,15 @@
     onToggle: () => void;
   }
 
-  let { durationMs, foldable, open, onToggle }: Props = $props();
+  let { durationMs, cancelled = false, foldable, open, onToggle }: Props = $props();
 
-  /** 文案：「已完成」或「已完成，用时 …」。 */
-  const label = $derived(durationMs === null ? "已完成" : "已完成，用时 ");
+  /** 文案：「已中断」「已完成」或「已完成，用时 …」。 */
+  const label = $derived(
+    cancelled ? "已中断" : durationMs === null ? "已完成" : "已完成，用时 ",
+  );
 
-  /** 时长的数字/单位分段；规则同 dsh。 */
-  const parts = $derived(durationParts(durationMs));
+  /** 时长的数字/单位分段；中断的轮次没有完整耗时可报。 */
+  const parts = $derived(durationParts(cancelled ? null : durationMs));
 
   /**
    * 把毫秒拆成数字与单位分段（dsh `formatRunDuration`）。

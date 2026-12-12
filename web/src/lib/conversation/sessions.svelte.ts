@@ -62,6 +62,7 @@ export class SessionsStore {
         ...(cwd === undefined ? {} : { cwd }),
         thinkingLevel: settings.thinking,
         policy: permission.current,
+        preset: settings.defaultPreset,
       });
       this.pending = meta;
       this.currentId = meta.id;

@@ -189,6 +189,7 @@
         {#if !running && duration !== null}
           <TurnStatusRow
             durationMs={duration}
+            cancelled={turn.steps.at(-1)?.cancelled ?? false}
             {foldable}
             {open}
             onToggle={() => (manual[index] = !open)}

@@ -60,6 +60,8 @@ pub mod sections {
     pub const TOOLS: &str = "tools";
     /// 行为规则段。
     pub const RULES: &str = "rules";
+    /// 预设追加段（预设自带的提示词）。
+    pub const PRESET: &str = "preset";
     /// 文档路径段。
     pub const DOCS: &str = "docs";
     /// 当前模型段。

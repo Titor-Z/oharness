@@ -4,22 +4,24 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use serde_json::{Value, json};
 
-use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, policy_from};
+use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, policy_from, preset_from};
+use oharness_core::capabilities::presets;
 use oharness_core::config::Config;
 use oharness_core::config::Policy as PolicyChoice;
 use oharness_core::event::{ContentBlock, Message, SessionEntry, SessionLog};
 use oharness_core::llm::ProviderConfig;
 use oharness_core::model::{self, Binding, ModelBinding};
-use oharness_core::turn_event::TurnEvent;
 use oharness_core::policy::Policy;
 use oharness_core::prompt::{DocsPaths, PromptConfig};
 use oharness_core::session_index::{self, Index};
 use oharness_core::session_meta::{self, SessionMeta};
 use oharness_core::sessions;
+use oharness_core::turn_event::TurnEvent;
 use oharness_cost::price::PricingTable;
 use oharness_cost::quote::{TurnQuote, default_pricing_path, quote_turn};
 
@@ -66,6 +68,16 @@ pub struct Sessions {
 /// 进程内唯一的注册表。
 static SESSIONS: OnceLock<Sessions> = OnceLock::new();
 
+/// 中断纪数：每轮开始时记下当时的值，用户点停止就自增；
+/// 正在跑的轮次发现值变了就停。用纪数而不是布尔量，是为了避免上一轮遗留的中断
+/// 误伤下一轮，也不需要为每个会话维护一份状态。
+static CANCEL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// 请求中断当前正在跑的轮次；它会在下一个步边界或下一段流停下。
+pub fn cancel_turn() {
+    CANCEL_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
 /// 取全局注册表；首次调用时准备目录、索引并做一次增量对齐。
 pub fn global() -> Result<&'static Sessions, String> {
     if let Some(existing) = SESSIONS.get() {
@@ -97,6 +109,18 @@ pub fn global() -> Result<&'static Sessions, String> {
     }))
 }
 
+/// 会话的预设快照：工具白名单 + 提示词段。
+struct PresetSetup {
+    /// 预设 id。
+    id: String,
+    /// 允许的工具名。
+    tools: Vec<String>,
+    /// 追加的提示词段。
+    section: String,
+    /// 冻结的 MCP 工具。
+    mcp_tools: Vec<oharness_core::capabilities::mcp::ToolSchema>,
+}
+
 impl Sessions {
     /// 会话根目录。
     pub fn root(&self) -> &Path {
@@ -111,6 +135,7 @@ impl Sessions {
         cwd: Option<&str>,
         thinking_level: Option<&str>,
         policy: Option<&str>,
+        preset: Option<&str>,
     ) -> Result<Value, String> {
         let config = Config::load()?;
         let choice = match policy {
@@ -159,13 +184,30 @@ impl Sessions {
         binding.thinking_level = level;
 
         let session_dir = sessions::prepare(&self.root, &cwd)?;
-        let agent_config = self.agent_config(&config, &binding, choice.clone(), &cwd, &session_dir)?;
+        let preset = self.preset_setup(preset, &cwd)?;
+        let agent_config = self.agent_config(
+            &config,
+            &binding,
+            choice.clone(),
+            &preset,
+            &cwd,
+            &session_dir,
+        )?;
         let agent = Agent::create(agent_config)?;
         // 会话级策略落进日志：重开、回放、换界面都读得到（同值也要记一条，否则回读为空）。
         let path = agent.log_path().to_path_buf();
-        SessionLog::open(&path).append(&SessionEntry::PolicyChange {
+        let log = SessionLog::open(&path);
+        log.append(&SessionEntry::PolicyChange {
             timestamp: oharness_core::event::now_millis(),
             policy: choice.name().to_string(),
+        })?;
+        // 预设快照同样落进日志：之后改预设文件不影响已开的会话。
+        log.append(&SessionEntry::PresetChange {
+            timestamp: oharness_core::event::now_millis(),
+            preset: preset.id.clone(),
+            tools: preset.tools.clone(),
+            prompt_section: preset.section.clone(),
+            mcp_tools: preset.mcp_tools.clone(),
         })?;
         self.register(agent, &path);
         self.refresh(&path);
@@ -352,10 +394,7 @@ impl Sessions {
     pub fn switch_policy(&self, id: &str, name: &str) -> Result<Value, String> {
         let choice = PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?;
         let state = self.ensure(id)?;
-        let agent = state
-            .turn
-            .lock()
-            .map_err(|_| "会话锁不可用".to_string())?;
+        let agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
         agent.set_policy(choice)?;
         drop(agent);
         let path = state.log.path().to_path_buf();
@@ -377,7 +416,7 @@ impl Sessions {
         let id = match id {
             Some(value) if !value.trim().is_empty() => value.to_string(),
             _ => {
-                let created = self.create(None, None, None, None, None)?;
+                let created = self.create(None, None, None, None, None, None)?;
                 created
                     .get("id")
                     .and_then(Value::as_str)
@@ -386,8 +425,12 @@ impl Sessions {
             }
         };
         let state = self.ensure(&id)?;
+        // 纪数在本轮开始处锁定；之后只要有人点停止，检查就会失败。
+        let epoch = CANCEL_EPOCH.load(Ordering::SeqCst);
+        let cancelled = || CANCEL_EPOCH.load(Ordering::SeqCst) != epoch;
         let mut agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
-        let summary = agent.run_turn(text, sink)?;
+        let expanded = expand_skill(&agent.config().cwd, text);
+        let summary = agent.run_turn(&expanded, &cancelled, sink)?;
         let provider = state
             .runtime
             .read()
@@ -442,7 +485,22 @@ impl Sessions {
                 .join(if key.is_empty() { "default" } else { &key })
         });
         let choice = policy_from(&entries).unwrap_or_else(|| config.agent.policy.clone());
-        let agent_config = self.agent_config(&config, &binding, choice, &cwd, &session_dir)?;
+        let preset = match preset_from(&entries) {
+            Some((id, tools, section, mcp_tools)) => PresetSetup {
+                id,
+                tools,
+                section,
+                mcp_tools,
+            },
+            None => PresetSetup {
+                id: String::new(),
+                tools: Vec::new(),
+                section: String::new(),
+                mcp_tools: Vec::new(),
+            },
+        };
+        let agent_config =
+            self.agent_config(&config, &binding, choice, &preset, &cwd, &session_dir)?;
         let agent = Agent::resume(agent_config, &path)?;
         Ok(self.register(agent, &path))
     }
@@ -539,6 +597,7 @@ impl Sessions {
         config: &Config,
         binding: &Binding,
         choice: PolicyChoice,
+        preset: &PresetSetup,
         cwd: &Path,
         session_dir: &Path,
     ) -> Result<AgentConfig, String> {
@@ -562,6 +621,71 @@ impl Sessions {
             },
             policy,
             policy_name: choice.name().to_string(),
+            preset: preset.id.clone(),
+            tools: preset.tools.clone(),
+            preset_section: preset.section.clone(),
+            mcp_tools: preset.mcp_tools.clone(),
+            home: oharness_core::config::home(),
+        })
+    }
+
+    /// 解析新建会话要用的预设；未指定时用 `standard`。
+    ///
+    /// 未知或不可用的预设直接报错，不静默退回——静默会让界面显示与实际不符。
+    fn preset_setup(&self, id: Option<&str>, cwd: &Path) -> Result<PresetSetup, String> {
+        let home = oharness_core::config::home();
+        // 首次运行（或测试环境的临时根目录）没有预设文件时先物化种子。
+        oharness_core::capabilities::builtin::materialize(&home)?;
+        let table = presets::load(&home, Some(cwd));
+        let wanted = match id {
+            Some(value) if !value.trim().is_empty() => value.trim().to_string(),
+            _ => "standard".to_string(),
+        };
+        let entry = table
+            .get(&wanted)
+            .ok_or_else(|| format!("未知预设：{wanted}"))?;
+        if let Some(error) = &entry.error {
+            return Err(format!("预设不可用（{wanted}）：{error}"));
+        }
+        let directory = cwd.to_path_buf();
+        let mcp_config = oharness_core::capabilities::mcp::load(&home, Some(&directory));
+        let mut tools: Vec<String> = Vec::new();
+        let mut mcp_tools: Vec<oharness_core::capabilities::mcp::ToolSchema> = Vec::new();
+        for name in &entry.tools {
+            match name.strip_prefix("mcp:") {
+                Some(server) => {
+                    let configured = mcp_config.servers.iter().find(|item| item.name == server);
+                    let Some(configured) = configured else {
+                        return Err(format!("预设 {wanted} 引用了未配置的 MCP 服务器：{server}"));
+                    };
+                    if !configured.enabled {
+                        continue;
+                    }
+                    let result = oharness_core::capabilities::mcp_client::probe(configured, &home);
+                    if !result.ok {
+                        // 服务器连不上不阻断建会话：只少这批工具，快照留空。
+                        eprintln!("MCP 服务器 {server} 探测失败：{:?}", result.error);
+                        continue;
+                    }
+                    for tool in result.tools {
+                        mcp_tools.push(oharness_core::capabilities::mcp::ToolSchema {
+                            server: server.to_string(),
+                            name: oharness_core::capabilities::mcp::tool_name(server, &tool.name),
+                            tool: tool.name,
+                            description: tool.description,
+                            schema: tool.schema,
+                        });
+                    }
+                }
+                None => tools.push(name.clone()),
+            }
+        }
+        mcp_tools.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(PresetSetup {
+            id: entry.id.clone(),
+            tools,
+            section: entry.prompt_section.clone(),
+            mcp_tools,
         })
     }
 
@@ -619,6 +743,38 @@ fn default_binding(config: &Config) -> Result<Binding, String> {
     })
 }
 
+/// 把草稿开头的 `/技能名` 展开成「原文本 + 技能正文」。
+///
+/// 只认整段草稿的第一个 token；未命中或已停用时原样返回，不会把普通文本当技能。
+/// @param cwd 工作目录（项目级技能从这里找）。
+/// @param text 用户输入的整段文本。
+fn expand_skill(cwd: &Path, text: &str) -> String {
+    let trimmed = text.trim_start();
+    let rest = match trimmed.strip_prefix('/') {
+        Some(value) => value,
+        None => return text.to_string(),
+    };
+    let name = rest
+        .split(|item: char| item.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    if name.is_empty() {
+        return text.to_string();
+    }
+    let home = oharness_core::config::home();
+    let entry = match oharness_core::capabilities::skills::find(&home, Some(cwd), name) {
+        Some(value) if !value.disabled => value,
+        _ => return text.to_string(),
+    };
+    match oharness_core::capabilities::skills::body(&home, Some(cwd), &entry.name) {
+        Ok(body) => format!(
+            "{text}\n\n<skill name=\"{}\" path=\"{}\">\n{body}\n</skill>",
+            entry.name, entry.path
+        ),
+        Err(_) => text.to_string(),
+    }
+}
+
 /// 会话头里的工作目录；无效时返回 `None`。
 fn session_cwd(entries: &[SessionEntry], root: &Path) -> Option<PathBuf> {
     entries.iter().find_map(|entry| match entry {
@@ -673,12 +829,13 @@ fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool)> {
     let mut results = HashMap::new();
     for entry in entries {
         let SessionEntry::Message {
-            message: Message::ToolResult {
-                tool_call_id,
-                content,
-                is_error,
-                ..
-            },
+            message:
+                Message::ToolResult {
+                    tool_call_id,
+                    content,
+                    is_error,
+                    ..
+                },
             ..
         } = entry
         else {

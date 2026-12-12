@@ -33,3 +33,8 @@
 | 存储 / 配置 | 配置留在 `config.json`、数据库只装索引 | 更正：`nodblite` 是嵌入式库（SQLite 同类，进程内零配置），配置应入库。`~/.oharness/oharness.nodb` 为唯一真相（集合 `config` + `sessions`），访问走惰性开关与退避重试，写入后导出脱敏镜像 `config.export.json` 供 git/排查 | TL20261212T023225 |
 | 思考档位 | 自造中文档位名、固定 6 档全列出 | 更正：档位属于模型声明，阶梯为 `none/low/medium/high/xhigh/max`；`none` 是一等档位（省钱），自动夹取不落到 `none`；界面只翻译 `none`，其余显示 id | TL20261212T023225 |
 | agent / 步数上限 | — | `maxSteps` 类上限不是产品功能，是无人值守批处理才需要的。dsh 全仓无上限，FreeHand 默认 1000 但交互式会话显式设 `None`。oharness 先改默认 `0`＝不限，后整体删除字段、循环上限与设置项；同时撤回自造的「同参数连续三次判原地打转」保护——那是替模型做判断，没有依据。旧配置文档里的 `agent.maxSteps` 在 `load_document` 读取时删除，避免 `deny_unknown_fields` 拒绝已存在的库 | TL20261212T024423 |
+| 能力层 / 存放 | — | 技能、MCP 服务器与预设**不进数据库**，全部是文件：`~/.oharness/skills/<name>/SKILL.md`、`~/.oharness/mcp.json`、`~/.oharness/presets/<id>.toml`。数据库只留 `config` 与 `sessions` 索引。理由：技能是文件树（模型要用 `read` 读同伴文件）、配置要能 git/diff/粘贴、`.nodb` 独占锁会被高频读抢锁、密钥放文件配 `$ENV` 与 0600 更干净 | TL20261212T041756 |
+| 能力层 / 内置项 | — | 内置能力随程序发布在仓内 `assets/builtin/`，首次启动物化到用户目录并写 `.builtin.json` 记录 `seedVersion` 与 `digest`。`digest` 相等视为未改动、升级可覆盖；不等视为 `userEdited`、升级绝不覆盖，只提示「有更新」并允许恢复默认。这样「内置也能改」与「升级不吞改动」同时成立 | TL20261212T041756 |
+| 能力层 / 装配 | — | `CapabilitySet` 在建会话时快照并在会话内不变；MCP 的 `tools/list` schema 冻结进会话。原因：`tools` 数组在 system 之后、history 之前，一变整段前缀缓存作废。服务不可用改为调用时返回 `is_error`，不从数组里抽走工具 | TL20261212T041756 |
+| 能力层 / 插件化 | — | 「不做运行时插件」作废：MCP 本质就是运行时装配外部工具，与那条禁令自相矛盾。改为不做市场、不加载 npm 包、不做插件树，但做技能与 MCP 的发现、装配与降级 | TL20261212T041756 |
+| 实验 / parity | — | parity 判据从「请求体与 Pi 逐字一致」收窄为「**默认装配**（standard 预设、无技能加载、无 MCP）下逐字一致」。启用扩展即退出 parity 覆盖，报告必须写明当时的装配 | TL20261212T041756 |

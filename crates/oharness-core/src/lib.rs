@@ -4,6 +4,7 @@
 //! 本 crate 不依赖 Tauri，可独立测试。
 
 pub mod agent;
+pub mod capabilities;
 pub mod catalog;
 pub mod config;
 pub mod config_value;
@@ -24,5 +25,5 @@ pub mod session_meta;
 pub mod sessions;
 pub mod sse;
 pub mod tool;
-pub mod turn_event;
 pub mod tools;
+pub mod turn_event;

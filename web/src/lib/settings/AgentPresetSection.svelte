@@ -2,9 +2,10 @@
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import Tag from "@/lib/ui/tag/Tag.svelte";
   import { PRESETS_COPY } from "./copy.ts";
-  import { PRESETS, type PresetEntry } from "./presets.ts";
+  import { presets, type PresetEntry } from "./presets.svelte.ts";
   import PresetConfigDialog from "./PresetConfigDialog.svelte";
   import { settings } from "./settings.svelte.ts";
+  import { onMount } from "svelte";
 
   /**
    * Agent 预设页。结构对齐 dsh 的 AgentPresetSection：
@@ -13,6 +14,10 @@
    * 选中卡换成 module 底 + border-selected；卡脚上边 0.5px l2。
    */
   let viewing = $state<PresetEntry | null>(null);
+
+  onMount(() => {
+    void presets.load();
+  });
 
   /** 卡片上的状态标签文案。 */
   function tagLabel(preset: PresetEntry): string {
@@ -30,7 +35,7 @@
   <section class="group">
     <h3 class="group-head">{PRESETS_COPY.builtInGroup}</h3>
     <ul class="cards">
-      {#each PRESETS as preset (preset.id)}
+      {#each presets.entries as preset (preset.id)}
         <li class="card" class:active={settings.defaultPreset === preset.id}>
           <button
             type="button"

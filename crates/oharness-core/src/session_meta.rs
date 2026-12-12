@@ -63,6 +63,9 @@ pub struct SessionMeta {
     /// 当前审批策略；空串表示沿用配置默认。
     #[serde(default)]
     pub policy: String,
+    /// 预设 id；空表示沿用配置默认。老索引文档没有这个字段，按空串读。
+    #[serde(default)]
+    pub preset: String,
     /// 会话累计用量。
     pub usage: Usage,
     /// 按模型分组的累计用量。
@@ -96,6 +99,7 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
         model: String::new(),
         thinking_level: crate::model::default_thinking_level(),
         policy: String::new(),
+        preset: String::new(),
         schema_version: SCHEMA_VERSION,
         archived: is_archived(path),
         ..SessionMeta::default()
@@ -139,7 +143,8 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
             }
             SessionEntry::ModelChange { timestamp, .. }
             | SessionEntry::ThinkingLevelChange { timestamp, .. }
-            | SessionEntry::PolicyChange { timestamp, .. } => {
+            | SessionEntry::PolicyChange { timestamp, .. }
+            | SessionEntry::PresetChange { timestamp, .. } => {
                 meta.updated_at = parse_millis(timestamp).unwrap_or(meta.updated_at);
             }
         }
@@ -147,6 +152,10 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
 
     if let Some(policy) = crate::agent::policy_from(&entries) {
         meta.policy = policy.name().to_string();
+    }
+
+    if let Some((preset, _, _, _)) = crate::agent::preset_from(&entries) {
+        meta.preset = preset;
     }
 
     if let Some(binding) = binding_from(&entries) {

@@ -54,6 +54,8 @@ export const settings = $state({
   thinking: "low",
   /** 新任务默认的 Agent 预设 id。 */
   defaultPreset: "standard",
+  /** 左栏工作区分组是否展开。 */
+  workspaceOpen: true,
 });
 
 Object.assign(settings, migrate(loadSaved()));

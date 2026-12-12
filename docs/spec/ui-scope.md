@@ -78,7 +78,11 @@
 `remote-connection`、`script-realm`、`script-realm-iframe`、`product-analytics`、
 `ui-plugin-manager`、`ui-plugin-market`、`ui-plugin-recommendations`、`ui-account-notifications`、
 `ui-connector-account`、`ui-settings-account`、`ui-agent-team`、`ui-subagent`、`ui-secret-mask`、
-`ui-schedule`*、`ui-jobs`*、`ui-goal`*、`ui-workflow-run`*、`ui-plan`*、`ui-skill`、`ui-workspace`。
+`ui-schedule`*、`ui-jobs`*、`ui-goal`*、`ui-workflow-run`*、`ui-plan`*、`ui-workspace`。
+
+`ui-plugin-manager` / `ui-skill` 原先整体删除，现改为自研的「能力页」：技能、MCP 服务器与预设都写在
+文件里（见 `docs/spec/capabilities.md`），设置页只做清单、开关与探测，不加载 npm 包、不做运行时插件树、
+不做市场。
 
 `cordis`、`store`、`ui-slots`、`ui-react` 这类宿主骨架**不入仓**：它们绑定 React 与 dsh 的插件树，
 Svelte 侧用 store + props 表达同一份状态流。`locale`、`shortcuts` 的取值与定义照抄，实现换成本地模块。

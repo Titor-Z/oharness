@@ -5,6 +5,7 @@
   import ConfirmDialog from "@/lib/ui/modal/ConfirmDialog.svelte";
   import type { SessionMeta } from "@/lib/api/sessionsClient";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { saveSettings, settings } from "@/lib/settings/settings.svelte.ts";
 
   /**
    * 左栏。几何取自 deepseek-harness 的 ui-sidebar：
@@ -61,6 +62,21 @@
       (item) => workspaceQuery === "" || item.title.includes(workspaceQuery),
     ),
   );
+
+  /** 工作区分组是否展开；搜索时强制展开，避免搜到却看不见。 */
+  const groupOpen = $derived(settings.workspaceOpen || workspaceQuery !== "");
+
+  /** 当前打开的会话是否落在这个分组里：只有它才把文件夹染成强调色。 */
+  const containsActive = $derived(
+    sessions.currentId !== null &&
+      [sessions.pending, ...sessions.active].some((item) => item?.id === sessions.currentId),
+  );
+
+  /** 折叠/展开工作区分组。 */
+  function toggleGroup(): void {
+    settings.workspaceOpen = !settings.workspaceOpen;
+    saveSettings();
+  }
 
   /**
    * 改名；空串让后端回落到派生标题。
@@ -288,12 +304,37 @@
       </span>
     </div>
 
-    <div class="flex flex-col gap-0.5">
-    <!-- 工作区行：悬停出「更多」与「在此工作区新建会话」，同 dsh 的 projectRow.rowActions。 -->
-    <div class="ws-row" bind:this={workspaceRow}>
+    <div class="sidebar-scroll">
+    <!-- 工作区行：整行可折叠；悬停出「更多」与「在此工作区新建会话」，同 dsh 的 projectRow。 -->
+    <div
+      class="ws-row"
+      role="treeitem"
+      tabindex="0"
+      aria-selected={containsActive}
+      aria-expanded={groupOpen}
+      bind:this={workspaceRow}
+      onclick={toggleGroup}
+      onkeydown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggleGroup();
+        }
+      }}
+    >
       <div class={`${rowClass} text-ink`}>
-        <Icon glyph="folder-open-outline" size={16} />
+        <!-- 前置槽：展开时是文件夹，折叠时是常显的三角；悬停时文件夹换三角（dsh 的 projectRow:hover）。 -->
+        <span class={`slot slot-folder${containsActive ? " slot-folder-active" : ""}`}>
+          <Icon glyph={groupOpen ? "folder-open" : "folder-close"} size={16} />
+        </span>
+        <span class="slot slot-chevron">
+          <span class="arrow" class:open={groupOpen}>
+            <Icon glyph="triangle-right-fill" size={12} />
+          </span>
+        </span>
         <span class="min-w-0 flex-1 truncate text-left">默认工作区</span>
+        {#if !groupOpen}
+          <span class="ws-count">{rows.length}</span>
+        {/if}
       </div>
       <span class="ws-actions">
         <button
@@ -303,7 +344,10 @@
           aria-label="工作区操作"
           aria-haspopup="menu"
           aria-expanded={wsMenuOpen}
-          onclick={() => (wsMenuOpen = !wsMenuOpen)}
+          onclick={(event) => {
+            event.stopPropagation();
+            wsMenuOpen = !wsMenuOpen;
+          }}
         >
           <Icon glyph="ellipsis-outline" size={14} />
         </button>
@@ -311,19 +355,25 @@
           type="button"
           class="ws-action"
           aria-label={`在默认工作区中新建会话`}
-          onclick={newInWorkspace}
+          onclick={(event) => {
+            event.stopPropagation();
+            newInWorkspace();
+          }}
         >
           <Icon glyph="new-chat-outline" size={14} />
         </button>
       </span>
       {#if wsMenuOpen}
-        <div class="ws-menu" role="menu">
+        <div class="ws-menu glass-surface" role="menu">
           <button
             type="button"
             class="ws-item"
             role="menuitem"
             disabled={sessions.active.length === 0}
-            onclick={archiveWorkspace}
+            onclick={(event) => {
+              event.stopPropagation();
+              archiveWorkspace();
+            }}
           >
             <Icon glyph="archive-outline" size={14} />
             <span>归档所有会话</span>
@@ -332,6 +382,7 @@
       {/if}
     </div>
 
+    {#if groupOpen}
     {#each rows as item (item.id)}
       <SessionRow
         meta={item}
@@ -352,8 +403,9 @@
     {#if rows.length === 0 && archivedRows.length === 0}
       <span class="py-[5px] pl-[15px] text-[13px]/[20px] text-ink-tertiary">暂无会话</span>
     {/if}
+    {/if}
 
-    {#if archivedRows.length > 0}
+    {#if groupOpen && archivedRows.length > 0}
       <button
         type="button"
         class="mt-1 flex min-h-8 items-center gap-1.5 rounded-md border-x-[3px] border-transparent px-[15px] py-[5px] text-[13px]/[20px] text-ink-tertiary hover:bg-hover"
@@ -431,6 +483,88 @@
     position: relative;
   }
 
+  /* 列表滚动区：只有行滚动，搜索头与底部「更多」不跟着动。
+     右侧留 2px，与 dsh 的 ui-sidebar-files 一致，避免滚动条压在行的内边距上。 */
+  .sidebar-scroll {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  /* 前置图标槽：16×20，颜色跟随 dsh 的 label-tertiary；含当前会话时用强调色。 */
+  .slot {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 20px;
+  }
+
+  .slot-folder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .slot-folder-active {
+    color: var(--dsw-alias-state-business-primary);
+  }
+
+  .slot-chevron {
+    display: none;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .arrow {
+    display: inline-flex;
+    transition: transform 150ms var(--ds-ease-in-out);
+  }
+
+  .arrow.open {
+    transform: rotate(90deg);
+  }
+
+  /* 折叠后常显三角：不留悬停才看得见。 */
+  .ws-row[aria-expanded="false"] .slot-chevron {
+    display: inline-flex;
+  }
+
+  .ws-row[aria-expanded="false"] .slot-folder {
+    display: none;
+  }
+
+  /* 折叠时的会话计数：收起后仍能看出有多少条。 */
+  .ws-count {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+    line-height: 20px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  @media (hover: hover) {
+    /* 悬停把文件夹换成三角（dsh 的 .projectRow:hover .chevron）。 */
+    .ws-row:hover .slot-chevron {
+      display: inline-flex;
+    }
+
+    .ws-row:hover .slot-folder {
+      display: none;
+    }
+
+    /* 悬停让位给行内动作条。 */
+    .ws-row:hover .ws-count {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .arrow {
+      transition: none;
+    }
+  }
+
   @media (hover: hover) {
     .ws-row:hover > div:first-child {
       background: var(--dsw-alias-interactive-bg-hover);
@@ -493,12 +627,6 @@
     min-width: 168px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    /* 玻璃拟态：半透明底 + 模糊 + 发丝描边，替代 dsh 在 macOS 靠原生 vibrancy 的写法。 */
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-surface);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: var(--dsw-elevation-prominent);
   }
 
   .ws-item {

@@ -268,7 +268,50 @@
 - 实现：`Runtime` 同时持有审批规则与策略名，工具调用按当前规则逐次判定（不再缓存注册表）；`Agent::set_policy` 写事件；新增 `POST /api/sessions/{id}/policy`；建会话时无论是否与默认相同都落一条策略事件，保证回读有值。
 - 实测：建会话带 `read-only` → 回读 `read-only`；切 `workspace-write` → 回读 `workspace-write`，write 工具落盘成功；重启进程后策略仍在。
 
+### 议题二十八：浮层玻璃材质与液态玻璃规范（TL20261212T035543）
+
+- 现象一：暗色下权限菜单是白底。测量值 `rgba(252,253,254,.52)`，文字却是暗色主题的浅色。原因：语义名写成 `@theme` 里的 `--color-glass-surface: var(--glass-surface)`，该声明落在 `:root`，CSS 自定义属性里的 `var()` 在**声明处**求值，`:root` 上只有亮色值，暗色的 `body[data-ds-dark-theme]` 覆盖对它无效。修法：亮暗两套直接定义 `--color-glass-surface` / `--color-glass-border`，不再经别名转发。
+- 现象二：六个菜单各写一份材质声明，观感不统一。做法：材质收成 `app.css` 的 `.glass-surface` 单一来源，组件只留定位、圆角与内边距。
+- 参考 Apple HIG「Materials」与 Liquid Glass：玻璃层靠模糊、饱和、顶部掠光、发丝描边、投影立起来，而不是靠加深底色。取值：暗色底 `rgba(40,41,46,.2)`、亮色 `rgba(252,253,254,.3)`，掠光暗 `rgba(255,255,255,.08)` / 亮 `.6`，`blur(30px) saturate(170~180%)`，`inset 0 .5px 0` 内高光边。
+- 两个坑：`-webkit-backdrop-filter` 必须写在标准属性前面，否则 CSS 压缩会把标准属性当冗余删掉（产物只剩 `-webkit-`，Firefox 没模糊）；对话框不能上玻璃——底下压着黑色遮罩，半透明底会算出亮灰面板。
+- 左侧栏菜单仍显得比 composer 上的菜单「实」：它底下的侧栏是不透明底，没有内容可模糊。属于环境差异，不为它单独调 alpha。
+- 规范落成 `docs/spec/liquid-glass.md`（原理、取值、用法、禁令、验证方法），`ui-kit.md` 开头加指路。
+
+### 议题二十九：输入框运行状态与中断（TL20261212T035543）
+
+- 现状：运行时输入框右下角只有一枚被禁用的发送按钮，既看不出正在跑，也没有任何停下手段。
+- 做法：`busy` 时右下角改为「正在运行」（`TextShimmer` 扫光）加停止按钮；发送与回车在运行中被拦，草稿仍可继续写。
+- 中断分两条路：本地 `AbortController` 掐断 SSE 读取，界面立刻结束流式态；同时 `POST /api/turn/cancel` 通知服务端。
+- 服务端用中断纪数（`AtomicU64`）而不是布尔量：每轮开始记下当时的值，停止就自增，正在跑的轮次发现值变了就停。这样上一轮遗留的中断不会误伤下一轮，也不必按会话维护状态。检查点两处：每步开始前、每次执行工具前；流式读取时每读一帧也检查，命中后 `sse::for_each_event` 遇错即断。
+- 界面口径：被中断的一轮过程壳显示「已中断」（不报耗时），若一步都没完成则补一个「（已中断）」占位气泡。已流出的部分正文留在界面上；服务端只记录已完成的步，重开会话会丢掉这段残料。
+- 实测：运行中出现「正在运行」与停止按钮；点停止后 3 秒内界面文字不再增长；停止后立刻发下一条能正常开始并完成——说明服务端确实释放了会话锁，不是只在本地断开。
+- 校验：`cargo test --workspace` 全绿（core 99、serve 12、契约 6），`cargo fmt --check` 通过，`svelte-check` 0/0，`vite build` 通过。
+
+### 议题三十：能力层（技能 / MCP / 预设）落成文件（TL20261212T041756）
+
+- 先纠正一处：旧文档把 `ui-plugin-manager`、`ui-skill` 列为删除，理由是「不做运行时插件树」。MCP 本质就是运行时装配外部工具，那条禁令自相矛盾，作废；改口径为「不做市场、不加载 npm 包、不做插件树，但做技能与 MCP 的发现、装配与降级」。
+- 存放：技能、MCP、预设**全部是文件**，库只留 `config` 与 `sessions` 索引。理由四条：技能是文件树（正文 + `references/` 同伴文件，模型要 `read`）、配置要能 git/diff/从别处粘贴、`.nodb` 独占锁会被高频读抢锁、MCP 里常有 token 放文件配 `$ENV` 与 0600 更干净。
+- 内置项：随程序编译进二进制（`assets/builtin/`），首次物化到用户目录，`.seed.json` 记 `seedVersion` 与 `digest`。摘要相等说明没改过、升级可覆盖；不等视为 `userEdited`、绝不覆盖，只提示「有更新」并允许恢复默认。这样「内置也能改」与「升级不吞改动」同时成立。
+- 装配：`CapabilitySet` 在建会话时快照并写 `PresetChange` 事件（携带工具名与提示词段），会话内不变。原因：`tools` 数组在 system 之后、history 之前，一变整段前缀缓存作废；MCP 的 `tools/list` 同理要在会话边界冻结。
+- 预设：`presets/<id>.toml`（`tools` / `policy` / `promptSection`），内置 `standard`（四工具全开、workspace-write）、`plan`（只读工具 + 「先给计划」段）、`minimal`（read + read-only）。`standard` 的提示词段为空且不进前缀，parity 基线逐字不变。
+- 技能两个入口：用户 `/name`（在 `run()` 里展开成原文 + `<skill>` 正文，只动后缀不动 system）与模型侧 `skill(name)` 工具（仅预设显式允许 `skill` 时才装配）。界面显示展开后的整段文本，dsh 是卡片，记为差异。
+- MCP 分期：P1 配置与探测已落地（stdio 起进程握手 `initialize` + `tools/list`，超时 10 秒，SSE 与纯 JSON 都解析，探测完回收子进程）；P2 工具注入已落地（预设写 `mcp:<server>`，建会话时探测并把名字与 schema 冻结进 `PresetChange`，工具名 `mcp__<server>__<tool>`，`tools/call` 走一次性会话）；P3 Streamable HTTP 调用已可用，长连接与 OAuth 未做。
+- 实测：设置 → 内置插件页列出技能/MCP/预设并带开关；`/api/capabilities` 返回三组清单；新建会话带 `preset=plan` 后回读为 `plan`，同一轮里模型只输出计划、未创建文件（工具白名单成立）。
+- 校验：`cargo test --workspace` 全绿（core 107、serve 12、契约 6）、`cargo fmt --check` 通过、`svelte-check` 0/0、`vite build` 通过。
+
 ### TodoIDS[]
+
+- TD-c4c0f21f-5cc9-4fae-906e-99e4c51f055f M8g 浮层玻璃材质与规范
+
+- TD-926596ee-17b1-4574-8b31-e4050f7aab6c M9a 能力层与内置种子
+
+- TD-73e13a1c-7cab-4e3a-a6f9-85adf4b725b5 M9b 技能加载与预设进请求
+
+- TD-934430bf-621b-4f82-9189-10552ff17b36 M9c MCP 配置与探测（P1）
+
+- TD-1f27ddb1-52ba-4bfe-aa47-e8400c1513d3 M9d 设置页能力清单与预设页做实
+
+- TD-4d302b03-2204-4d96-bcc9-513c1c19e597 M8h 运行状态与中断
 
 - TD-6b47d2f8-1a95-4c3e-8f20-9d5a7c1e3b64 M8f 权限会话级
 
@@ -309,3 +352,11 @@
 - TD-9d1c5a7b-3e42-4a8d-9c63-1b8f5e2d7c60 M6 gains 轨量化
 - TD-4f8b2e6a-7c19-4d3b-8a57-9e2c1f6b4d71 M7 桌面应用
 - TD-2a6c9f13-8b47-4e59-9d28-5c3b7a1e6f82 M8 定 2.0 目标
+
+### 议题三十一：左栏滚动与工作区折叠
+
+- 现象一：会话列表变长后没有滚动条。根因是列表容器缺 `flex-1` 与 `overflow-y: auto`，`min-h-0` 的父级被压住后子元素直接溢出列边界，滚动条无从出现。修正为自建 `.sidebar-scroll`，`overscroll-behavior: contain` 防止滚动穿透到正文，右侧留 2px 让滚动条不压在行的内边距上（口径同 `ui-sidebar-files/FilesBody.module.css:188`）。搜索头与底部「更多」留在滚动区外，保持固定。
+- 现象二：工作区行的文件夹图标没有层级色，且该行不可点击。对照 `ui-workspace/Rows.tsx` 与 `Rows.module.css`：图标槽颜色应为 `label-tertiary`，含当前会话的分组用 `state-business-primary`；行是 `role="treeitem"` + `aria-expanded`，整行点击折叠。
+- 修正：整行可点击并支持 Enter/Space；折叠态写进 `oharness.settings.workspaceOpen` 跨刷新保留；前置槽拆两个——文件夹（`folder-open` / `folder-close`，含当前会话时强调色）与三角（`triangle-right-fill`，展开旋转 90°，悬停替换文件夹）。
+- 两处刻意偏离 dsh：折叠后三角常显（dsh 只在悬停出现），并显示该分组的会话计数；搜索非空时强制展开，避免「搜到却看不见」。理由是收起后既无展开提示也无条数反馈，属可用性补强，几何未改。
+- 实测：420px 视口下列表 `clientHeight 220 / scrollHeight 576`，出现滚动条且可滚到底；折叠后 `aria-expanded=false`、会话行 0 条、计数 17、`localStorage` 记录 `workspaceOpen:false`；悬停 `chevron flex / folder none`、箭头 `matrix(0,1,-1,0,0,0)`；`svelte-check` 0/0、`vite build` 通过。

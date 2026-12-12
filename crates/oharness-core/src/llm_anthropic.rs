@@ -17,11 +17,12 @@ use crate::turn_event::TurnEvent;
 /// 当前使用的 Anthropic 版本头。
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// 一次 Anthropic 流式调用。
+/// 一次 Anthropic 流式调用。`cancelled` 每读一段流都问一次，返回真时立即停止读取。
 pub fn stream_completion(
     config: &ProviderConfig,
     messages: &[Value],
     tools: &Value,
+    cancelled: &dyn Fn() -> bool,
     on_event: &mut dyn FnMut(TurnEvent<'_>),
 ) -> Result<Completion, String> {
     if config.api_key.is_empty() {
@@ -65,7 +66,12 @@ pub fn stream_completion(
     }
 
     let mut assembler = Assembler::default();
-    sse::for_each_event(response, |payload| assembler.absorb(payload, on_event))?;
+    sse::for_each_event(response, |payload| {
+        if cancelled() {
+            return Err(crate::llm::CANCELLED.to_string());
+        }
+        assembler.absorb(payload, on_event)
+    })?;
     assembler.finish()
 }
 
@@ -408,11 +414,11 @@ mod tests {
     use serde_json::json;
 
     use super::Assembler;
-    use crate::turn_event::TurnEvent;
     use super::build_body;
     use crate::llm::ProviderConfig;
     use crate::model::Api;
     use crate::model::Compat;
+    use crate::turn_event::TurnEvent;
 
     /// 构造一份最小配置。
     fn config() -> ProviderConfig {

@@ -44,7 +44,7 @@ impl ToolOutcome {
 /// 工具注册表随 agent 一起跨线程持有。
 pub trait Tool: Send + Sync {
     /// 工具名，与定义一致。
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     /// 执行一次。`cwd` 为工作目录。
     fn execute(&self, input: &Value, cwd: &Path) -> ToolOutcome;
 }
@@ -53,7 +53,7 @@ pub trait Tool: Send + Sync {
 pub struct BashTool;
 
 impl Tool for BashTool {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "bash"
     }
 
@@ -70,7 +70,7 @@ impl Tool for BashTool {
 pub struct ReadTool;
 
 impl Tool for ReadTool {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "read"
     }
 
@@ -111,7 +111,7 @@ impl Tool for ReadTool {
 pub struct WriteTool;
 
 impl Tool for WriteTool {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "write"
     }
 
@@ -139,7 +139,7 @@ impl Tool for WriteTool {
 pub struct EditTool;
 
 impl Tool for EditTool {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "edit"
     }
 
@@ -329,18 +329,108 @@ pub struct ToolRegistry {
     policy: Policy,
 }
 
+/// MCP 工具：把调用转给对应的服务器。
+pub struct McpTool {
+    /// 服务器名。
+    server: String,
+    /// 请求体里的工具名（`mcp__server__tool`）。
+    name: String,
+    /// 服务器上的原始工具名。
+    tool: String,
+    /// 用户根目录。
+    home: PathBuf,
+    /// 工作目录，用于解析项目级 `mcp.json`。
+    cwd: PathBuf,
+}
+
+impl Tool for McpTool {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn execute(&self, input: &Value, _cwd: &Path) -> ToolOutcome {
+        let config = crate::capabilities::mcp::load(&self.home, Some(&self.cwd));
+        let entry = match config.servers.iter().find(|item| item.name == self.server) {
+            Some(value) => value,
+            None => {
+                return ToolOutcome::error(format!("MCP 服务器已不存在：{}", self.server));
+            }
+        };
+        match crate::capabilities::mcp_client::call(entry, &self.home, &self.tool, input) {
+            Ok(text) => ToolOutcome::ok(text),
+            Err(error) => ToolOutcome::error(format!("MCP 调用失败（{}）：{error}", self.server)),
+        }
+    }
+}
+
+/// skill 工具：按名字读技能正文。
+pub struct SkillTool {
+    /// 用户根目录，技能从这里扫描。
+    home: PathBuf,
+}
+
+impl Tool for SkillTool {
+    fn name(&self) -> &str {
+        "skill"
+    }
+
+    fn execute(&self, input: &Value, cwd: &Path) -> ToolOutcome {
+        let Some(name) = input.get("name").and_then(Value::as_str) else {
+            return ToolOutcome::error("缺少 name 参数".to_string());
+        };
+        match crate::capabilities::skills::body(&self.home, Some(cwd), name) {
+            Ok(text) => ToolOutcome::ok(text),
+            Err(error) => ToolOutcome::error(error),
+        }
+    }
+}
+
 impl ToolRegistry {
     /// 按策略注册四个内置工具。
     pub fn new(policy: Policy) -> Self {
-        Self {
-            tools: vec![
-                Box::new(ReadTool),
-                Box::new(BashTool),
-                Box::new(EditTool),
-                Box::new(WriteTool),
-            ],
-            policy,
+        Self::for_preset(policy, &[], Path::new(""), &[])
+    }
+
+    /// 按预设的工具白名单注册。
+    ///
+    /// 白名单为空时挂四个内置工具；顺序固定为 [`crate::tools::ORDER`]。
+    /// @param policy 审批规则。
+    /// @param names 预设允许的内置工具名。
+    /// @param home 用户根目录，`skill` 工具从这里读技能。
+    /// @param mcp 冻结的 MCP 工具快照。
+    pub fn for_preset(
+        policy: Policy,
+        names: &[&str],
+        home: &Path,
+        mcp: &[crate::capabilities::mcp::ToolSchema],
+    ) -> Self {
+        let allowed = |name: &str| names.is_empty() || names.contains(&name);
+        let mut tools: Vec<Box<dyn Tool>> = Vec::new();
+        for name in crate::tools::ORDER {
+            if !allowed(name) {
+                continue;
+            }
+            match name {
+                "read" => tools.push(Box::new(ReadTool)),
+                "bash" => tools.push(Box::new(BashTool)),
+                "edit" => tools.push(Box::new(EditTool)),
+                "write" => tools.push(Box::new(WriteTool)),
+                "skill" => tools.push(Box::new(SkillTool {
+                    home: home.to_path_buf(),
+                })),
+                _ => {}
+            }
         }
+        for entry in mcp {
+            tools.push(Box::new(McpTool {
+                server: entry.server.clone(),
+                name: entry.name.clone(),
+                tool: entry.tool.clone(),
+                home: home.to_path_buf(),
+                cwd: std::env::current_dir().unwrap_or_default(),
+            }));
+        }
+        Self { tools, policy }
     }
 
     /// 全部放行的注册表。仅用于成本对照实验。
@@ -364,6 +454,43 @@ impl ToolRegistry {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// MCP 工具：装配后能调用到「服务器」，名字用 `mcp__` 前缀。
+    #[test]
+    fn mcp_tool_calls_server() {
+        let home = std::env::temp_dir().join(format!(
+            "oharness-tool-mcp-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&home).expect("建目录");
+        let server = r#"while IFS= read -r line; do
+  case "$line" in
+    *initialize*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"fake"},"capabilities":{}}}' ;;
+    *tools/call*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok from mcp"}]}}' ;;
+  esac
+done"#;
+        let body = json!({
+            "mcpServers": {
+                "fake": { "command": "sh", "args": ["-c", server] }
+            }
+        });
+        std::fs::write(home.join("mcp.json"), body.to_string()).expect("写 mcp.json");
+
+        let schemas = vec![crate::capabilities::mcp::ToolSchema {
+            server: "fake".to_string(),
+            tool: "echo".to_string(),
+            name: crate::capabilities::mcp::tool_name("fake", "echo"),
+            description: "回声".to_string(),
+            schema: json!({ "type": "object" }),
+        }];
+        let registry = ToolRegistry::for_preset(Policy::permissive(), &["read"], &home, &schemas);
+        let outcome = registry.execute("mcp__fake__echo", &json!({ "q": "hi" }), &home);
+        assert!(!outcome.is_error, "错误：{}", outcome.content);
+        assert_eq!(outcome.content, "ok from mcp");
+    }
 
     /// 短输出不截断。
     #[test]

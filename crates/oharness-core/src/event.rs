@@ -72,6 +72,22 @@ pub enum SessionEntry {
         /// 策略：`read-only` / `workspace-write` / `full-access`。
         policy: String,
     },
+    /// 预设变更。会话内可多次发生，快照随之更新。
+    PresetChange {
+        /// 发生时间。
+        timestamp: String,
+        /// 预设 id。
+        preset: String,
+        /// 该预设允许的工具名（快照）。
+        #[serde(default)]
+        tools: Vec<String>,
+        /// 该预设追加的提示词段（快照）。
+        #[serde(rename = "promptSection", default)]
+        prompt_section: String,
+        /// 该预设挂的 MCP 工具快照（名字 + schema）；建会话时冻结。
+        #[serde(rename = "mcpTools", default)]
+        mcp_tools: Vec<crate::capabilities::mcp::ToolSchema>,
+    },
     /// 思考档变更。
     ThinkingLevelChange {
         /// 发生时间。

@@ -1,0 +1,6 @@
+id = "minimal"
+name = "极简模式"
+description = "只读文件，不写不改，用于阅读与回答。"
+tools = ["read"]
+policy = "read-only"
+promptSection = ""

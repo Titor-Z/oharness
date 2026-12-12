@@ -276,6 +276,11 @@ fn run_agent(args: &[String], flags: &HashMap<String, String>) -> ExitCode {
             include_docs: !docs_root.is_empty() && flags.get("no-docs-section").is_none(),
         },
         policy: load_policy(flags),
+        preset: String::new(),
+        tools: Vec::new(),
+        preset_section: String::new(),
+        mcp_tools: Vec::new(),
+        home: oharness_core::config::home(),
         // 命令行规则来自 TOML 或 `--allow-all`，不属于三档策略。
         policy_name: match flags.contains_key("allow-all") {
             true => "full-access".to_string(),
@@ -301,7 +306,9 @@ fn run_agent(args: &[String], flags: &HashMap<String, String>) -> ExitCode {
         let _ = std::io::stdout().flush();
     };
 
-    match agent.run_turn(&prompt_text, &mut sink) {
+    // 命令行没有中断入口，取消检查恒为假。
+    let never_cancel = || false;
+    match agent.run_turn(&prompt_text, &never_cancel, &mut sink) {
         Ok(summary) => {
             println!();
             eprintln!("--- 本轮 ---");

@@ -76,7 +76,7 @@
   }
 </script>
 
-<div class="menu" role="menu">
+<div class="menu glass-surface" role="menu">
   {#if pane === "root"}
     <button type="button" class="cell" role="menuitem" onclick={() => (pane = "model")}>
       <span class="cell-label">模型</span>
@@ -138,11 +138,6 @@
     padding: 4px;
     overflow: auto;
     border-radius: var(--dsw-radius-lg);
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-surface);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: var(--dsw-elevation-prominent);
   }
 
   /* 根面板一格：左标题、右当前值、右箭头（同 dsh 的 menu cell）。 */

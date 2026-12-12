@@ -19,6 +19,8 @@ export interface TurnMessage {
   durationMs: number | null;
   /** 本轮 token 用量，只写在末步；流式期间与用户消息为 null。 */
   usage: TurnUsage | null;
+  /** 本轮是否被用户中断；只有末步会是 true。 */
+  cancelled: boolean;
 }
 
 /** 过程行里的一条工具调用。 */
@@ -94,7 +96,16 @@ export class ConversationStore {
     if (this.streaming) return;
 
     const time = Date.now();
-    this.messages.push({ role: "user", text, time, thinking: "", toolCalls: [], durationMs: null, usage: null });
+    this.messages.push({
+      role: "user",
+      text,
+      time,
+      thinking: "",
+      toolCalls: [],
+      durationMs: null,
+      usage: null,
+      cancelled: false,
+    });
     // 助手消息按「步」生成：第一步等到真有内容再出现，避免空气泡。
     this.streaming = true;
     this.stepClosed = false;
@@ -136,6 +147,19 @@ export class ConversationStore {
   }
 
   /**
+   * 中断当前轮：本地立即结束流式态，并让服务端在下一步边界停下。
+   * 已流出的部分正文留在界面上；服务端只记录已完成的步，重开会话会丢掉这段残料。
+   */
+  public stop(): void {
+    if (!this.streaming) return;
+    this.client.abort();
+    void this.client.cancel();
+    // 一步都没开始时先补一个空气泡，`finish` 会把占位文案写进去，界面上才看得到「已中断」。
+    if (this.messages.at(-1)?.role === "user") this.step();
+    this.finish(true);
+  }
+
+  /**
    * 换成一段历史（打开旧会话时用）。
    * @param messages 服务端回放出来的消息。
    */
@@ -162,6 +186,7 @@ export class ConversationStore {
       time: message.time,
       durationMs: null,
       usage: message.usage ?? null,
+      cancelled: false,
     }));
     this.session = {
       turns: this.messages.filter((message) => message.role === "user").length,
@@ -221,14 +246,18 @@ export class ConversationStore {
       time: Date.now(),
       durationMs: null,
       usage: null,
+      cancelled: false,
     };
     this.messages.push(message);
     this.stepClosed = false;
     return message;
   }
 
-  /** 结束流式态；空回复补一句占位，避免留一个空气泡。 */
-  private finish(): void {
+  /**
+   * 结束流式态；空回复补一句占位，避免留一个空气泡。
+   * @param cancelled 是否为用户主动中断。
+   */
+  private finish(cancelled = false): void {
     this.streaming = false;
     // dsh 把耗时钳到至少 1 秒（TurnProcessNodeView 的 Math.max(1000, …)）。
     this.lastDurationMs = this.startedAt === 0 ? null : Math.max(1000, Date.now() - this.startedAt);
@@ -244,9 +273,14 @@ export class ConversationStore {
         this.session.cached += this.pending.cached;
         this.session.output += this.pending.output;
       }
+      last.cancelled = cancelled;
     }
     if (last !== undefined && last.role === "assistant" && last.text === "") {
-      last.text = this.lastError === null ? "（没有返回内容）" : "（本轮失败）";
+      last.text = cancelled
+        ? "（已中断）"
+        : this.lastError === null
+          ? "（没有返回内容）"
+          : "（本轮失败）";
     }
   }
 }

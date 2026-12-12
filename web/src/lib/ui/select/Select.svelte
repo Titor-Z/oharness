@@ -68,7 +68,7 @@
   </button>
 
   {#if open}
-    <div class="menu" role="listbox" aria-label={label}>
+    <div class="menu glass-surface" role="listbox" aria-label={label}>
       {#each options as option (option.id)}
         <button
           type="button"
@@ -141,12 +141,7 @@
     overflow-y: auto;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-surface);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
     --dsw-elevation-stroke-color: transparent;
-    box-shadow: var(--dsw-elevation-prominent);
   }
 
   .item {

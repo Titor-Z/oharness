@@ -59,6 +59,8 @@ export interface SessionMeta {
   thinkingLevel: string;
   /** 当前审批策略；空串表示沿用配置默认。 */
   policy: string;
+  /** 会话绑定的预设 id；空串表示老会话（按四个内置工具跑）。 */
+  preset: string;
   /** 会话累计用量。 */
   usage: SessionUsage;
   /** 按模型分组的累计用量。 */
@@ -126,6 +128,8 @@ export interface CreateSessionOptions {
   thinkingLevel?: string;
   /** 审批策略；省略用配置里的默认。 */
   policy?: string;
+  /** Agent 预设 id；省略用 `standard`。 */
+  preset?: string;
 }
 
 /** 会话接口客户端。 */

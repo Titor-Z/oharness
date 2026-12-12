@@ -1,7 +1,9 @@
 <script lang="ts">
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import { settings } from "@/lib/settings/settings.svelte.ts";
-  import { PRESETS } from "@/lib/settings/presets.ts";
+  import { presets } from "@/lib/settings/presets.svelte.ts";
+  import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { onMount } from "svelte";
   import FishLogo from "@/lib/ui/icons/FishLogo.svelte";
   import ComposerCard from "@/lib/blocks/ComposerCard.svelte";
   import StatsPills from "@/lib/blocks/StatsPills.svelte";
@@ -26,10 +28,22 @@
     conversation.messages.find((message) => message.role === "user")?.text.slice(0, 24) ?? "新会话",
   );
 
-  /** 输入框上方模式 chip 的文案跟随「新任务默认」预设。 */
-  const presetName = $derived(
-    PRESETS.find((preset) => preset.id === settings.defaultPreset)?.name ?? "标准模式",
-  );
+  onMount(() => {
+    void presets.load();
+  });
+
+  /** 当前会话的预设 id；没有会话时用「新任务默认」。 */
+  const presetId = $derived.by(() => {
+    const row =
+      sessions.pending ??
+      sessions.active.find((item) => item.id === sessions.currentId) ??
+      sessions.archived.find((item) => item.id === sessions.currentId);
+    const id = row?.preset ?? "";
+    return id === "" ? settings.defaultPreset : id;
+  });
+
+  /** 输入框上方模式 chip 的文案跟随会话绑定的预设。 */
+  const presetName = $derived(presets.find(presetId)?.name ?? "标准模式");
 </script>
 
 <div class="flex h-full flex-col bg-surface">
@@ -120,7 +134,11 @@
           </button>
         </div>
 
-        <ComposerCard onSend={(text) => conversation.send(text)} busy={conversation.streaming} />
+        <ComposerCard
+          onSend={(text) => conversation.send(text)}
+          onStop={() => conversation.stop()}
+          busy={conversation.streaming}
+        />
       </div>
     </div>
   {:else}
@@ -128,7 +146,11 @@
       <Transcript />
       <div class="shrink-0 pb-4">
         <div class="mx-auto" style="max-width: clamp(712px, calc(64% + 32px), 912px)">
-          <ComposerCard onSend={(text) => conversation.send(text)} busy={conversation.streaming} />
+          <ComposerCard
+          onSend={(text) => conversation.send(text)}
+          onStop={() => conversation.stop()}
+          busy={conversation.streaming}
+        />
         </div>
         <StatsPills />
       </div>

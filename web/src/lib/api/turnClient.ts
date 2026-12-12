@@ -27,8 +27,25 @@ export class TurnClient {
   /** 桥地址。 */
   public readonly baseUrl: string;
 
+  /** 在途请求的取消句柄；没有轮次进行时为 null。 */
+  private inFlight: AbortController | null = null;
+
   constructor(baseUrl = BRIDGE_BASE) {
     this.baseUrl = baseUrl;
+  }
+
+  /** 掐断本地的流读取；服务端要靠 `cancel()` 另行告知。 */
+  public abort(): void {
+    this.inFlight?.abort();
+  }
+
+  /** 通知服务端在下一个步边界停下当前轮；失败不抛出（本地已先停）。 */
+  public async cancel(): Promise<void> {
+    try {
+      await fetch(`${this.baseUrl}/api/turn/cancel`, { method: "POST" });
+    } catch {
+      // 桥不可达时本地已经停了，这里不需要再报错。
+    }
   }
 
   /**
@@ -43,18 +60,25 @@ export class TurnClient {
     handlers: TurnHandlers,
   ): Promise<void> {
     let response: Response;
+    const controller = new AbortController();
+    this.inFlight = controller;
     try {
       response = await fetch(`${this.baseUrl}/api/turn`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sessionId, text }),
+        signal: controller.signal,
       });
     } catch (error) {
+      this.inFlight = null;
+      // 用户主动中断与真的连不上要区分开：前者由 `stop()` 收尾，不写错误。
+      if (controller.signal.aborted) return;
       handlers.onError(`连接本地桥失败：${String(error)}`);
       return;
     }
 
     if (response.ok === false || response.body === null) {
+      this.inFlight = null;
       handlers.onError(`本地桥返回 ${response.status}`);
       return;
     }
@@ -63,18 +87,27 @@ export class TurnClient {
     const decoder = new TextDecoder();
     let buffer = "";
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        if (this.dispatch(frame, handlers) === false) return;
-        boundary = buffer.indexOf("\n\n");
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (this.dispatch(frame, handlers) === false) {
+            this.inFlight = null;
+            return;
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
       }
+    } catch (error) {
+      if (!controller.signal.aborted) handlers.onError(`读取流失败：${String(error)}`);
+    } finally {
+      if (this.inFlight === controller) this.inFlight = null;
     }
   }
 

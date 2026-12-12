@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use oharness_core::config::Config;
 use oharness_core::sessions;
 use oharness_core::turn_event::TurnEvent;
+use oharness_serve::capabilities_api;
 use oharness_serve::config_api;
 use oharness_serve::contract::OharnessEvent;
 use oharness_serve::sessions_api;
@@ -33,6 +34,19 @@ fn main() {
     {
         eprintln!("会话目录准备失败：{error}");
         return;
+    }
+
+    // 内置能力物化到用户目录：首次创建，之后按摘要判断能不能覆盖。
+    match oharness_core::capabilities::builtin::materialize(&oharness_core::config::home()) {
+        Ok(outcome) => {
+            for unit in &outcome.created {
+                eprintln!("已创建内置项：{unit}");
+            }
+            for unit in &outcome.kept {
+                eprintln!("内置项有改动，保留用户版本：{unit}");
+            }
+        }
+        Err(error) => eprintln!("内置能力物化失败：{error}"),
     }
 
     let address = format!("127.0.0.1:{}", config.server.port);
@@ -194,7 +208,8 @@ fn create_session(body: &[u8]) -> Result<Value, String> {
     let cwd = value.get("cwd").and_then(Value::as_str);
     let level = value.get("thinkingLevel").and_then(Value::as_str);
     let policy = value.get("policy").and_then(Value::as_str);
-    sessions_api::global()?.create(provider, model, cwd, level, policy)
+    let preset = value.get("preset").and_then(Value::as_str);
+    sessions_api::global()?.create(provider, model, cwd, level, policy, preset)
 }
 
 /// 改名。
@@ -243,6 +258,15 @@ fn session_action(id: &str, action: &str, body: &[u8]) -> Result<Value, String> 
     }
 }
 
+/// 技能正文路由：`/api/skills/{name}`。
+fn skill_route(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/api/skills/")?;
+    match rest.is_empty() || rest.contains('/') {
+        true => None,
+        false => Some(rest.to_string()),
+    }
+}
+
 /// 处理一条连接。
 fn handle(mut stream: TcpStream) -> Result<(), String> {
     let request = Request::read(&stream)?;
@@ -254,6 +278,10 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             respond(&mut stream, 200, "text/plain; charset=utf-8", &cors, b"ok")
         }
         ("POST", "/api/turn") => stream_turn(&mut stream, &cors, &request),
+        ("POST", "/api/turn/cancel") => {
+            sessions_api::cancel_turn();
+            reply(&mut stream, &cors, Ok(json!({"cancelled": true})))
+        }
         ("GET", "/api/sessions") => reply(&mut stream, &cors, list_sessions(&request.query)),
         ("POST", "/api/sessions") => reply(&mut stream, &cors, create_session(&request.body)),
         ("GET", path) if session_route(path).is_some() => {
@@ -294,6 +322,22 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("POST", "/api/policy") => reply(&mut stream, &cors, config_api::set_policy(&request.body)),
         ("GET", "/api/providers") => reply(&mut stream, &cors, config_api::providers()),
         ("GET", "/api/models") => reply(&mut stream, &cors, config_api::models()),
+        ("GET", "/api/capabilities") => reply(&mut stream, &cors, capabilities_api::list()),
+        ("POST", "/api/skills/disabled") => reply(
+            &mut stream,
+            &cors,
+            capabilities_api::set_disabled(&request.body),
+        ),
+        ("POST", "/api/mcp/probe") => {
+            reply(&mut stream, &cors, capabilities_api::probe(&request.body))
+        }
+        ("POST", "/api/capabilities/reset") => {
+            reply(&mut stream, &cors, capabilities_api::reset(&request.body))
+        }
+        ("GET", path) if skill_route(path).is_some() => {
+            let name = skill_route(path).unwrap_or_default();
+            reply(&mut stream, &cors, capabilities_api::skill_body(&name))
+        }
         ("PUT", path) if provider_key_id(path).is_some() => {
             let id = provider_key_id(path).unwrap_or_default();
             reply(&mut stream, &cors, config_api::set_key(&id, &request.body))

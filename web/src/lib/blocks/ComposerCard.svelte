@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Icon from "@/lib/ui/icons/Icon.svelte";
+  import TextShimmer from "@/lib/ui/text-shimmer/TextShimmer.svelte";
   import { models } from "@/lib/settings/models.svelte.ts";
   import ModelMenu from "@/lib/settings/ModelMenu.svelte";
   import { settings } from "@/lib/settings/settings.svelte.ts";
@@ -26,6 +27,8 @@
     placeholder?: string;
     /** 发送回调。 */
     onSend?: (text: string) => void;
+    /** 中断回调；运行中显示停止按钮。 */
+    onStop?: () => void;
     /** 是否正在等待回复；为真时禁止再次发送。 */
     busy?: boolean;
   }
@@ -106,6 +109,7 @@
   let {
     placeholder = "描述你想要构建的内容，/ 调用指令，@ 文件或对话",
     onSend,
+    onStop,
     busy = false,
   }: Props = $props();
 
@@ -206,7 +210,7 @@
           <Icon glyph="chevron-down-outline" size={12} />
         </button>
         {#if policyOpen}
-          <div class="policy-menu" role="menu">
+          <div class="policy-menu glass-surface" role="menu">
             {#each POLICY_OPTIONS as option (option.id)}
               <button
                 type="button"
@@ -245,20 +249,34 @@
           <ModelMenu onClose={() => (menuOpen = false)} />
         {/if}
       </div>
-      <button
-        type="button"
-        class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-colors duration-100 disabled:cursor-default disabled:opacity-40"
-        aria-label="发送"
-        disabled={empty}
-        onclick={send}
-      >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path
-            d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z"
-            fill="currentColor"
-          />
-        </svg>
-      </button>
+      {#if busy}
+        <span class="flex h-7 items-center text-[12px]/[18px] text-caption">
+          <TextShimmer active>正在运行</TextShimmer>
+        </span>
+        <button
+          type="button"
+          class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-opacity duration-100 hover:opacity-90"
+          aria-label="中断当前轮"
+          onclick={() => onStop?.()}
+        >
+          <Icon glyph="stop-fill" size={14} />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-colors duration-100 disabled:cursor-default disabled:opacity-40"
+          aria-label="发送"
+          disabled={empty}
+          onclick={send}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
+      {/if}
     </div>
   </div>
 </div>
@@ -288,11 +306,6 @@
     min-width: 260px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-surface);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: var(--dsw-elevation-prominent);
   }
 
   .policy-row {

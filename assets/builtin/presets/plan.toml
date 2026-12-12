@@ -1,0 +1,6 @@
+id = "plan"
+name = "计划模式"
+description = "只读探索，先给出可审阅的计划，不动文件。"
+tools = ["read"]
+policy = "workspace-write"
+promptSection = "先给出可审阅的计划：说明要改哪些文件、改成什么样、如何验证。得到确认前不要修改文件，也不要执行命令。"

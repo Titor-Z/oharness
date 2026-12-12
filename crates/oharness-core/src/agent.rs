@@ -22,7 +22,8 @@ use crate::policy::Policy;
 use crate::prompt::{PromptConfig, build_sections, render_sections};
 use crate::sessions;
 use crate::tool::ToolRegistry;
-use crate::tools::{builtin_tools, render_tools};
+use crate::tools::assemble_tools;
+use crate::tools::render_tools;
 use crate::turn_event::TurnEvent;
 
 /// agent 运行配置。
@@ -41,6 +42,16 @@ pub struct AgentConfig {
     pub policy: Policy,
     /// 规则对应的策略名；会话内切换以它为准。
     pub policy_name: String,
+    /// 预设 id。
+    pub preset: String,
+    /// 预设允许的工具名；空表示只挂四个内置工具。
+    pub tools: Vec<String>,
+    /// 预设追加的系统提示词段；空表示不追加。
+    pub preset_section: String,
+    /// 预设挂的 MCP 工具（建会话时探测并冻结）。
+    pub mcp_tools: Vec<crate::capabilities::mcp::ToolSchema>,
+    /// 用户根目录（`~/.oharness`），技能与预设从这里读。
+    pub home: PathBuf,
 }
 
 /// 会话当前使用的 provider 与思考档；切换只改这里，从下一次请求生效。
@@ -54,6 +65,12 @@ pub struct Runtime {
     pub policy: Policy,
     /// 规则对应的策略名，用于事件与接口；命令行自定义规则为 `custom`。
     pub policy_name: String,
+    /// 预设 id。
+    pub preset: String,
+    /// 预设允许的工具名；空表示四个内置工具。
+    pub tools: Vec<String>,
+    /// 预设追加的提示词段。
+    pub preset_section: String,
 }
 
 impl Runtime {
@@ -120,6 +137,9 @@ impl Agent {
             thinking_level: config.thinking_level.clone(),
             policy: config.policy.clone(),
             policy_name: config.policy_name.clone(),
+            preset: config.preset.clone(),
+            tools: config.tools.clone(),
+            preset_section: config.preset_section.clone(),
         }));
         Ok(Self {
             config,
@@ -138,6 +158,9 @@ impl Agent {
             thinking_level: config.thinking_level.clone(),
             policy: config.policy.clone(),
             policy_name: config.policy_name.clone(),
+            preset: config.preset.clone(),
+            tools: config.tools.clone(),
+            preset_section: config.preset_section.clone(),
         }));
         Ok(Self {
             config,
@@ -158,6 +181,11 @@ impl Agent {
             Ok(runtime) => runtime.clone(),
             Err(error) => error.into_inner().clone(),
         }
+    }
+
+    /// 当前配置（工作目录、会话目录等只读快照）。
+    pub fn config(&self) -> &AgentConfig {
+        &self.config
     }
 
     /// 当前绑定三元组。
@@ -181,6 +209,38 @@ impl Agent {
         runtime.policy = Policy::for_choice(&choice);
         runtime.policy_name = choice.name().to_string();
         Ok(runtime.policy_name.clone())
+    }
+
+    /// 切换预设；与当前相同时不写事件。
+    ///
+    /// 快照（工具名与提示词段）一并写进事件，之后改预设文件不会影响已开的会话。
+    /// @param preset 预设 id。
+    /// @param tools 该预设允许的工具名。
+    /// @param section 该预设追加的提示词段。
+    pub fn set_preset(
+        &self,
+        preset: &str,
+        tools: &[String],
+        section: &str,
+    ) -> Result<String, String> {
+        let mut runtime = self
+            .runtime
+            .write()
+            .map_err(|_| "会话绑定锁不可用".to_string())?;
+        if runtime.preset == preset {
+            return Ok(runtime.preset.clone());
+        }
+        self.log.append(&SessionEntry::PresetChange {
+            timestamp: now_millis(),
+            preset: preset.to_string(),
+            tools: tools.to_vec(),
+            prompt_section: section.to_string(),
+            mcp_tools: Vec::new(),
+        })?;
+        runtime.preset = preset.to_string();
+        runtime.tools = tools.to_vec();
+        runtime.preset_section = section.to_string();
+        Ok(runtime.preset.clone())
     }
 
     /// 切换模型；同模型重复调用不写事件。
@@ -233,10 +293,12 @@ impl Agent {
             .count()
     }
 
-    /// 执行一轮对话。`on_event` 收到正文、思考与工具执行的增量。
+    /// 执行一轮对话。`on_event` 收到正文、思考与工具执行的增量；
+    /// `cancelled` 为真时在步边界与工具执行前立即返回 `llm::CANCELLED`。
     pub fn run_turn(
         &mut self,
         input: &str,
+        cancelled: &dyn Fn() -> bool,
         on_event: &mut dyn FnMut(TurnEvent<'_>),
     ) -> Result<TurnSummary, String> {
         self.push(Message::User {
@@ -245,7 +307,6 @@ impl Agent {
             }],
         })?;
 
-        let system_prompt = render_sections(&build_sections(&self.config.prompt));
         let mut total = Usage::default();
         let mut step_details: Vec<StepUsage> = Vec::new();
 
@@ -253,13 +314,23 @@ impl Agent {
         #[allow(clippy::infinite_loop)]
         let mut step = 0usize;
         loop {
+            if cancelled() {
+                return Err(llm::CANCELLED.to_string());
+            }
             step += 1;
             // 每一步都重新读绑定：中途切模型 / 改思考档从下一步生效。
             let runtime = self.snapshot();
             let provider = &runtime.provider;
+            let system_prompt = render_sections(&system_sections(&self.config, &runtime));
+            let tool_names = tool_names_for(&runtime.tools);
             let messages = llm::build_messages_for(&self.entries, &system_prompt, &provider.compat);
-            let tools = render_tools(&builtin_tools(), provider.compat.supports_strict_mode());
-            let completion = llm::stream_completion(provider, &messages, &tools, on_event)?;
+            let extra = mcp_definitions(&self.config.mcp_tools);
+            let tools = render_tools(
+                &assemble_tools(&tool_names, &extra),
+                provider.compat.supports_strict_mode(),
+            );
+            let completion =
+                llm::stream_completion(provider, &messages, &tools, cancelled, on_event)?;
             accumulate(&mut total, &completion.usage);
             step_details.push(StepUsage {
                 ts_millis: now_millis().parse().unwrap_or(0),
@@ -290,6 +361,10 @@ impl Agent {
             }
 
             for (id, name, arguments) in calls {
+                // 中断后不再执行新工具：避免用户已点停止、沙箱还在改文件。
+                if cancelled() {
+                    return Err(llm::CANCELLED.to_string());
+                }
                 // 参数是 JSON 值，事件里给原始文本，前端按工具名自行取字段。
                 let arguments_text = arguments.to_string();
                 on_event(TurnEvent::ToolStart {
@@ -297,8 +372,13 @@ impl Agent {
                     name: &name,
                     arguments: &arguments_text,
                 });
-                let outcome =
-                    ToolRegistry::new(runtime.policy.clone()).execute(&name, &arguments, &self.config.cwd);
+                let outcome = ToolRegistry::for_preset(
+                    runtime.policy.clone(),
+                    &tool_names,
+                    &self.config.home,
+                    &self.config.mcp_tools,
+                )
+                .execute(&name, &arguments, &self.config.cwd);
                 on_event(TurnEvent::ToolEnd {
                     id: &id,
                     name: &name,
@@ -315,7 +395,6 @@ impl Agent {
                 })?;
             }
         }
-
     }
 
     /// 统计各部分字符数，供 token 分摊使用。
@@ -414,6 +493,71 @@ pub fn policy_from(entries: &[SessionEntry]) -> Option<crate::config::Policy> {
     })
 }
 
+/// 本次请求的系统提示词分段：预设段非空时追加在规则之后。
+fn system_sections(config: &AgentConfig, runtime: &Runtime) -> crate::prompt::PromptSections {
+    let mut sections = build_sections(&config.prompt);
+    if !runtime.preset_section.is_empty() {
+        sections.push((
+            crate::prompt::sections::PRESET.to_string(),
+            runtime.preset_section.clone(),
+        ));
+    }
+    sections
+}
+
+/// 把冻结的 MCP 工具快照转成请求体里的工具定义，按名字排序保证前缀稳定。
+fn mcp_definitions(
+    schemas: &[crate::capabilities::mcp::ToolSchema],
+) -> Vec<crate::tools::ToolDefinition> {
+    let mut tools: Vec<crate::tools::ToolDefinition> = schemas
+        .iter()
+        .map(|item| crate::tools::ToolDefinition {
+            name: item.name.clone(),
+            description: item.description.clone(),
+            parameters: item.schema.clone(),
+        })
+        .collect();
+    tools.sort_by(|left, right| left.name.cmp(&right.name));
+    tools
+}
+
+/// 本次请求要挂的工具名。快照为空时退回四个内置工具，保证 parity 基线不变。
+fn tool_names_for(tools: &[String]) -> Vec<&'static str> {
+    match tools.is_empty() {
+        true => vec!["read", "bash", "edit", "write"],
+        false => crate::tools::ORDER
+            .into_iter()
+            .filter(|name| tools.iter().any(|item| item == name))
+            .collect(),
+    }
+}
+
+/// 最近的预设事件。
+pub fn preset_from(
+    entries: &[SessionEntry],
+) -> Option<(
+    String,
+    Vec<String>,
+    String,
+    Vec<crate::capabilities::mcp::ToolSchema>,
+)> {
+    entries.iter().rev().find_map(|entry| match entry {
+        SessionEntry::PresetChange {
+            preset,
+            tools,
+            prompt_section,
+            mcp_tools,
+            ..
+        } => Some((
+            preset.clone(),
+            tools.clone(),
+            prompt_section.clone(),
+            mcp_tools.clone(),
+        )),
+        _ => None,
+    })
+}
+
 pub fn binding_from(entries: &[SessionEntry]) -> Option<Binding> {
     let mut binding: Option<Binding> = None;
     for entry in entries {
@@ -447,6 +591,7 @@ pub fn binding_from(entries: &[SessionEntry]) -> Option<Binding> {
                     thinking_level: level,
                 });
             }
+            SessionEntry::PresetChange { .. } => {}
             SessionEntry::ThinkingLevelChange { level, .. } => {
                 if let Some(current) = binding.as_mut() {
                     current.thinking_level = level.clone();

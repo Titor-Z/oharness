@@ -5,6 +5,7 @@
   import GeneralSection from "./GeneralSection.svelte";
   import ModelsSection from "./ModelsSection.svelte";
   import AgentPresetSection from "./AgentPresetSection.svelte";
+  import CapabilitiesSection from "./CapabilitiesSection.svelte";
   import { settings } from "./settings.svelte.ts";
 
   /**
@@ -88,6 +89,8 @@
         <GeneralSection />
       {:else if active === "models"}
         <ModelsSection />
+      {:else if active === "plugins"}
+        <CapabilitiesSection />
       {:else if active === "agent-presets"}
         <AgentPresetSection />
       {:else}

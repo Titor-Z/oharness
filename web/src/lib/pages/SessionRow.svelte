@@ -185,7 +185,7 @@
       {/if}
     </div>
     {#if menuOpen}
-      <div class="menu" role="menu">
+      <div class="menu glass-surface" role="menu">
         <button type="button" class="item" role="menuitem" onclick={pickRename}>
           <Icon glyph="edit-outline" size={14} />
           <span class="item-label">重命名</span>
@@ -356,11 +356,6 @@
     min-width: 168px;
     padding: 4px;
     border-radius: var(--dsw-radius-lg);
-    border: 0.5px solid var(--color-glass-border);
-    background: var(--color-glass-surface);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: var(--dsw-elevation-prominent);
   }
 
   .item {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Modal from "@/lib/ui/modal/Modal.svelte";
   import Button from "@/lib/ui/button/Button.svelte";
-  import type { PresetEntry } from "./presets.ts";
+  import type { PresetEntry } from "./presets.svelte.ts";
 
   /**
    * 「查看配置」弹窗：只读展示一条预设的声明文本。

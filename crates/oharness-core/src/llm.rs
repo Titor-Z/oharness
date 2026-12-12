@@ -295,8 +295,11 @@ impl ProviderConfig {
         if self.levels.iter().any(|item| item.level == level) {
             return level.to_string();
         }
-        let offered: Vec<&crate::model::Effort> =
-            self.levels.iter().filter(|item| item.level != "none").collect();
+        let offered: Vec<&crate::model::Effort> = self
+            .levels
+            .iter()
+            .filter(|item| item.level != "none")
+            .collect();
         let pool = match offered.is_empty() {
             true => self.levels.iter().collect::<Vec<_>>(),
             false => offered,
@@ -320,11 +323,16 @@ impl ProviderConfig {
     }
 }
 
-/// 发起一次流式调用。`on_event` 收到正文与思考的增量，用于前台实时输出。
+/// 中断标记：用户主动停止时用它作为错误文本，入口层按它区分「出错」与「已中断」。
+pub const CANCELLED: &str = "已中断";
+
+/// 发起一次流式调用。`on_event` 收到正文与思考的增量，用于前台实时输出；
+/// `cancelled` 每读一段流都问一次，返回真时立即停止读取（`sse::for_each_event` 遇错即断）。
 pub fn stream_completion(
     config: &ProviderConfig,
     messages: &[Value],
     tools: &Value,
+    cancelled: &dyn Fn() -> bool,
     on_event: &mut dyn FnMut(TurnEvent<'_>),
 ) -> Result<Completion, String> {
     if config.api_key.is_empty() {
@@ -334,7 +342,9 @@ pub fn stream_completion(
         ));
     }
     if config.api == Api::AnthropicMessages {
-        return crate::llm_anthropic::stream_completion(config, messages, tools, on_event);
+        return crate::llm_anthropic::stream_completion(
+            config, messages, tools, cancelled, on_event,
+        );
     }
 
     let body = build_body(config, messages, tools);
@@ -367,6 +377,9 @@ pub fn stream_completion(
 
     let mut assembler = StreamAssembler::default();
     sse::for_each_event(response, |payload| {
+        if cancelled() {
+            return Err(CANCELLED.to_string());
+        }
         if sse::is_done(payload) {
             return Ok(());
         }

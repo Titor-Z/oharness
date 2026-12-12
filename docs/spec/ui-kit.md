@@ -13,6 +13,9 @@
 `DESIGN.md` 的语义 token 通过 `src/styles/design-tokens.css` 映射到 dsh 的 CSS 变量；
 生成层 `src/styles/theme.css` 提供 dsh 原生命名。组件里两种命名都能用，但**不得出现字面色值**。
 
+浮层（菜单、下拉、弹出卡）的材质是例外条款，单独见 `docs/spec/liquid-glass.md`：
+那一条不走 dsh 的 `--dsw-specific-menu`，而是我们自建的玻璃层 `.glass-surface`。
+
 ## 一、技术栈与样式分层
 
 - 框架：Svelte 5 + TypeScript + Vite。
