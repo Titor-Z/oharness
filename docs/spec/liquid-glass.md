@@ -57,7 +57,7 @@
 组件负责：`position`、`z-index`、`border-radius`、`padding`、`min-width`、`max-height`、圆角裁切。
 
 已接入：`ComposerCard`（权限菜单）、`ModelMenu`、`Select`、`SessionRow`（会话菜单）、
-`Sidebar`（工作区菜单）。
+`Sidebar`（工作区菜单）、`TurnRail`（聊天区书签栏的悬停预览卡）。
 
 ## 五、四条禁令
 

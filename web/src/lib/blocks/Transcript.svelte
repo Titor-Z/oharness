@@ -14,6 +14,7 @@
   import type { TurnMessage } from "@/lib/conversation/conversation.svelte.ts";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import { ScrollFollow } from "@/lib/conversation/scrollFollow";
+  import TurnRail from "@/lib/blocks/TurnRail.svelte";
   import { formatMessageClock } from "@/lib/conversation/clock";
   import { formatTokens } from "@/lib/conversation/tokens";
 
@@ -127,6 +128,58 @@
   /** 跟底意图；阈值与规则见 `scrollFollow.ts`。 */
   const follow = new ScrollFollow();
 
+  /** 当前所在轮：书签栏的高亮目标。 */
+  let activeTurn = $state<number | null>(null);
+
+  /** 已排队的重算帧，滚动事件按帧合并。 */
+  let activeFrame = 0;
+
+  /** 折叠空白并截断，避免超长消息整段进书签卡。 */
+  function previewText(text: string): string {
+    const flat = text.replace(/\s+/g, " ").trim();
+    return flat.length > 200 ? `${flat.slice(0, 200)}…` : flat;
+  }
+
+  /** 书签栏数据：每轮取用户原话与该轮最后一段非空回复。 */
+  const railItems = $derived(
+    turns.map((turn, index) => ({
+      turn: index,
+      prompt: previewText(turn.user?.text ?? `第 ${index + 1} 轮`),
+      response: previewText(turn.steps.filter((step) => step.text.trim() !== "").at(-1)?.text ?? ""),
+    })),
+  );
+
+  /** 按滚动位置重算当前轮：视口上沿往下 8px 处，最后一个越过的轮。 */
+  function updateActive(): void {
+    if (activeFrame !== 0) return;
+    activeFrame = requestAnimationFrame(() => {
+      activeFrame = 0;
+      const element = scroller;
+      if (element === null) return;
+      const edge = element.getBoundingClientRect().top + 8;
+      let current: number | null = null;
+      for (const node of element.querySelectorAll<HTMLElement>("[data-turn]")) {
+        if (node.getBoundingClientRect().top <= edge) current = Number(node.dataset.turn);
+      }
+      activeTurn = current;
+    });
+  }
+
+  /** 跳到某一轮：该轮顶部对齐视口上沿 16px。 */
+  function jumpToTurn(turn: number): void {
+    const element = scroller;
+    if (element === null) return;
+    const target = element.querySelector<HTMLElement>(`[data-turn="${turn}"]`);
+    if (target === null) return;
+    const box = element.getBoundingClientRect();
+    const offset = element.scrollTop + target.getBoundingClientRect().top - box.top - 16;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    follow.release();
+    element.scrollTo({ top: Math.max(0, offset), behavior: reduce ? "auto" : "smooth" });
+  }
+
+  $effect(() => () => cancelAnimationFrame(activeFrame));
+
   $effect(() => {
     if (scroller === null) return;
     follow.bind(scroller);
@@ -146,6 +199,11 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  $effect(() => {
+    void conversation.messages.length;
+    updateActive();
+  });
+
   // 列宽变化、composer 增高、窗口缩放都会改变容器高度，跟底时重新贴底。
   $effect(() => {
     const inner = scroller?.firstElementChild;
@@ -156,7 +214,10 @@
   });
 </script>
 
-<div class="scroll" bind:this={scroller} onscroll={() => follow.notifyScroll()}>
+<div class="transcript">
+  <TurnRail items={railItems} activeTurn={activeTurn} onJump={jumpToTurn} />
+
+  <div class="scroll" bind:this={scroller} onscroll={() => { follow.notifyScroll(); updateActive(); }}>
   {#snippet stepRows(step: TurnMessage, streaming: boolean)}
     {#if step.thinking !== ""}
       <ReasoningRow
@@ -180,12 +241,12 @@
       {@const grouped = stepRunsGrouped(policy, running, deferred) && kinds.length > 0}
       {@const open = running || (manual[index] ?? defaultOpen(foldable, deferred))}
       {#if turn.user !== null}
-        <div class="user-row">
+        <div class="user-row" data-turn={index}>
           <div class="bubble">{turn.user.text}</div>
           <MessageActions text={turn.user.text} time={turn.user.time} clock="start" />
         </div>
       {/if}
-      <div class="assistant">
+      <div class="assistant" data-turn={index}>
         {#if !running && duration !== null}
           <TurnStatusRow
             durationMs={duration}
@@ -252,11 +313,25 @@
     {/if}
   </div>
 </div>
+</div>
 
 <style>
+  /* 转录区：包住滚动区与右侧书签栏，并作为书签栏的容器查询单位。 */
+  .transcript {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    container-type: inline-size;
+  }
+
+  /* 全出血滚动区：横向内边距为 0，正文列靠自身 `margin: 0 auto` 居中。
+     2px 是产品统一的滚动条偏移（同 dsh `ConversationRoot` 的 `.scrollBody`），
+     让滚动条离开列边缘一点点而不是硬贴。 */
   .scroll {
     min-height: 0;
     flex: 1 1 auto;
+    margin-right: 2px;
     overflow-y: auto;
     padding: 16px 0;
   }

@@ -484,13 +484,15 @@
   }
 
   /* 列表滚动区：只有行滚动，搜索头与底部「更多」不跟着动。
-     右侧留 2px，与 dsh 的 ui-sidebar-files 一致，避免滚动条压在行的内边距上。 */
+     外层侧栏给它 px-2，这里用 -8px 冲掉右边距，让滚动容器的右边框落到侧栏边缘
+     （滚动条紧贴边），同时用 8px 右内边距保持行的内容位置不变。 */
   .sidebar-scroll {
     min-height: 0;
     flex: 1;
+    margin-right: -8px;
+    padding-right: 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-right: 2px;
   }
 
   /* 前置图标槽：16×20，颜色跟随 dsh 的 label-tertiary；含当前会话时用强调色。 */

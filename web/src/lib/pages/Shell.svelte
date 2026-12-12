@@ -15,6 +15,7 @@
   import MainPanel from "./MainPanel.svelte";
   import RightPanel from "./RightPanel.svelte";
   import SettingsModal from "@/lib/settings/SettingsModal.svelte";
+  import Icon from "@/lib/ui/icons/Icon.svelte";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
 
@@ -171,10 +172,7 @@
       .filter(Boolean)
       .join(" ")}
   >
-    <MainPanel
-      rightbarShown={layout.rightbarShown}
-      onToggleRightbar={() => layout.toggleRightbar()}
-    />
+    <MainPanel />
   </div>
 
   <div class="min-w-0 overflow-hidden">
@@ -200,7 +198,58 @@
     />
   {/if}
 
+  {#if !layout.rightbarShown}
+    <!--
+      右栏开关：只在收起时存在（同 dsh 的 ExpandButton）。钉在框架右边缘 12px
+      （dsh 的 header 28px 右内边距 + `.headerCorner` 的 -16px），与右栏
+      header 里那枚收起键同一坐标，所以开合两态按钮位置不动。
+    -->
+    <button
+      type="button"
+      class="rightbar-opener"
+      aria-label="展开右栏"
+      onclick={() => layout.toggleRightbar()}
+    >
+      <span class="rightbar-opener-glyph">
+        <Icon glyph="panel-left-outline" size={15} />
+      </span>
+    </button>
+  {/if}
+
   {#if settingsOpen}
     <SettingsModal onClose={() => (settingsOpen = false)} />
   {/if}
 </main>
+
+<style>
+  /*
+    右栏开关的几何取自 dsh：header 右内边距 28px 里让出 16px，控件盒 28×28，
+    于是它的右边缘离框架右边 12px。纵向对齐右栏 header：那行 44 高、控件居中，
+    所以 28×28 的盒子顶边在 8px，两态切换时按钮不跳。
+  */
+  .rightbar-opener {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--dsw-radius-sm);
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  @media (hover: hover) {
+    .rightbar-opener:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+  }
+
+  /* 左栏收起图标的镜像：分隔线移到右侧。 */
+  .rightbar-opener-glyph {
+    display: flex;
+    transform: scaleX(-1);
+  }
+</style>

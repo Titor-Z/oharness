@@ -71,7 +71,7 @@
     </button>
     <button type="button" class="icon-button" aria-label="收起右栏" onclick={onCollapse}>
       <span class="collapse-glyph">
-        <Icon glyph="panel-left-outline" size={16} />
+        <Icon glyph="panel-left-outline" size={15} />
       </span>
     </button>
   </div>

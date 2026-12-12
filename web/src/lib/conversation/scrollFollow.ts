@@ -42,6 +42,11 @@ export class ScrollFollow {
     this.scrollToBottom();
   }
 
+  /** 主动跳到历史位置时先脱离跟底，新内容不得抢回滚动位置。 */
+  public release(): void {
+    this.following = false;
+  }
+
   /** 直接贴底。 */
   private scrollToBottom(): void {
     const element = this.element;

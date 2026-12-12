@@ -360,3 +360,13 @@
 - 修正：整行可点击并支持 Enter/Space；折叠态写进 `oharness.settings.workspaceOpen` 跨刷新保留；前置槽拆两个——文件夹（`folder-open` / `folder-close`，含当前会话时强调色）与三角（`triangle-right-fill`，展开旋转 90°，悬停替换文件夹）。
 - 两处刻意偏离 dsh：折叠后三角常显（dsh 只在悬停出现），并显示该分组的会话计数；搜索非空时强制展开，避免「搜到却看不见」。理由是收起后既无展开提示也无条数反馈，属可用性补强，几何未改。
 - 实测：420px 视口下列表 `clientHeight 220 / scrollHeight 576`，出现滚动条且可滚到底；折叠后 `aria-expanded=false`、会话行 0 条、计数 17、`localStorage` 记录 `workspaceOpen:false`；悬停 `chevron flex / folder none`、箭头 `matrix(0,1,-1,0,0,0)`；`svelte-check` 0/0、`vite build` 通过。
+
+### 议题三十二：聊天区侧书签栏
+
+- 需求：在聊天区右侧做一条会话书签栏，指针落在刻度上时浮出该轮摘要卡片；卡片材质采用液态玻璃，这一点与 dsh 不同。
+- dsh 基线（`packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` 与 `.module.css`）：`slot` 为 `pointer-events: none` 的绝对层，`frame` 28px 宽、`top: calc(band/2)` + `translateY(-50%)`、`max-height: min(band - 64px, 420px)`，溢出在栏内滚动；刻度每枚 10px 高、20×2 短杠，`scaleX(0.6)` → 悬停 `0.9` → 当前轮 `1`，未加载轮 `0.4` + 透明度 0.6，`:focus-visible` 用品牌色加内描边环；两端 24px `mask-image` 渐隐；预览卡 `left: calc(100% + 10px)`、宽 `min(300px, 100cqw - 120px)`、`max-height: 100px`、内边距 10/12、圆角 `radius-lg`，底色为实心 `bg-layer-1` 加 `elevation-panel`，进入 120ms，换行时 `top` 140ms 跟随；窄于 900px 隐藏，少于 2 轮不渲染。
+- 我们的差异一：会话全量在内存（无分页 outline 与未加载锚点），因此省掉虚拟滚动、`unloaded` 态与「首次翻页」，刻度按普通 DOM 平铺，溢出仍由栏内滚动承接。
+- 我们的差异二（产品意图）：预览卡改用 `.glass-surface` 液态玻璃，材质取值只在 `app.css` 一处定义，组件只负责定位、圆角、内边距与排版。卡片浮在实心正文上，不属于「玻璃叠玻璃」，不违反 `docs/spec/liquid-glass.md` 第五节禁令二。
+- 定位与跳转：`Transcript.svelte` 新增 `.transcript` 包装（`position: relative` + `container-type: inline-size`）作为书签栏的定位与容器查询单位；每轮的 `user-row` 与 `assistant` 打 `data-turn` 锚点，滚动事件按 `requestAnimationFrame` 合并重算当前轮（视口上沿往下 8px），点击书签把该轮顶部对齐视口上沿 16px，`prefers-reduced-motion` 时改为瞬时跳转。
+- 跟底冲突：跳向历史位置后跟底逻辑会把视图拽回底部，故 `ScrollFollow` 新增 `release()`，在跳转前主动脱离跟底，由后续滚动事件重新判定。
+- 实测：`svelte-check` 0/0（含两条 `line-clamp` 标准属性补齐）、`vite build` 通过；真实会话下的悬停、跳转与暗色材质待手测。

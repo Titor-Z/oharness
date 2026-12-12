@@ -14,14 +14,6 @@
    * 中栏。空会话形态对齐 ui-conversation 的 hero：
    * 标题行（品牌图形 + 标题 + 预览徽标）、芯片行（工作区 / 模式）、composer 卡片。
    */
-  interface Props {
-    /** 右栏是否已打开。 */
-    rightbarShown: boolean;
-    /** 开合右栏。 */
-    onToggleRightbar: () => void;
-  }
-
-  let { rightbarShown, onToggleRightbar }: Props = $props();
 
   /** 会话标题：dsh 取首条消息的展示标题，这里同样用首条用户输入截断。 */
   const title = $derived(
@@ -66,20 +58,6 @@
       <span class="flex-1"></span>
       <button type="button" class="icon-button" aria-label="更多">
         <Icon glyph="ellipsis-outline" size={16} />
-      </button>
-      <button
-        type="button"
-        class={[
-          "icon-button",
-          rightbarShown ? "text-ink" : "text-ink-secondary",
-        ].join(" ")}
-        aria-label="开合右栏"
-        aria-pressed={rightbarShown}
-        onclick={onToggleRightbar}
-      >
-        <span class="panel-glyph">
-          <Icon glyph="panel-left-outline" size={15} />
-        </span>
       </button>
     </div>
 
@@ -142,9 +120,9 @@
       </div>
     </div>
   {:else}
-    <div class="flex min-h-0 flex-1 flex-col px-4">
+    <div class="flex min-h-0 flex-1 flex-col">
       <Transcript />
-      <div class="shrink-0 pb-4">
+      <div class="shrink-0 px-4 pb-4">
         <div class="mx-auto" style="max-width: clamp(712px, calc(64% + 32px), 912px)">
           <ComposerCard
           onSend={(text) => conversation.send(text)}
@@ -159,14 +137,15 @@
 </div>
 
 <style>
-  /* dsh 的 ExpandButton：左栏收起图标的镜像，分隔线移到右侧。 */
+  /* dsh 的 ExpandButton 已移出中栏（钉在框架右边缘，见 Shell.svelte），
+     header 右内边距从 28 扩到 44：让「更多」键避开浮在窗口右上角的那枚开关。 */
   .header {
     display: flex;
     flex: none;
     flex-direction: column;
     box-sizing: border-box;
     min-height: 76px;
-    padding: 10px 28px 0 20px;
+    padding: 10px 44px 0 20px;
     border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   }
 
@@ -291,11 +270,6 @@
     .views-more:hover {
       background: var(--dsw-alias-interactive-bg-hover);
     }
-  }
-
-  .panel-glyph {
-    display: flex;
-    transform: scaleX(-1);
   }
 
   /* Hero 鲸鱼 hover 游动：规格同 dsh HeroShell.module.css .fish / @keyframes hero-fish-swim。 */
