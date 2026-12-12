@@ -24,6 +24,14 @@ export function formatTokens(value: number): string {
 }
 
 /**
+ * 精确 token 数：三位分组（dsh `formatExactTokens`，zh 分隔符为半角逗号）。
+ * @param value 非负整数。
+ */
+export function formatExactTokens(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/**
  * 缓存命中率文案。规则照 dsh `formatCacheHitPercent`（默认整数位）：
  * 没有输入返回 null；全命中 100；部分命中四舍五入后不许显示成 100。
  * @param cached 命中缓存的输入 token。

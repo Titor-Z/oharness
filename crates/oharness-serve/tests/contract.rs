@@ -25,10 +25,22 @@ fn done_serializes_to_agreed_shape() {
         input_tokens: 10_600,
         cached_tokens: 8_800,
         output_tokens: 500,
+        llm_ms: 2680,
+        tool_ms: 410,
+        ttft_ms: 1700,
+        ttft_steps: 2,
+        decode_ms: 980,
+        decode_tokens: 500,
+        context: Some(oharness_serve::sessions_api::ContextUsage {
+            used: 11_100,
+            system: 1_500,
+            tools: 7_700,
+            messages: 1_900,
+        }),
     };
     assert_eq!(
         serde_json::to_string(&event).unwrap(),
-        r#"{"kind":"done","steps":2,"turnTotal":0.0123,"sessionTotal":0.0456,"cacheHitRate":0.82,"inputTokens":10600,"cachedTokens":8800,"outputTokens":500}"#
+        r#"{"kind":"done","steps":2,"turnTotal":0.0123,"sessionTotal":0.0456,"cacheHitRate":0.82,"inputTokens":10600,"cachedTokens":8800,"outputTokens":500,"llmMs":2680,"toolMs":410,"ttftMs":1700,"ttftSteps":2,"decodeMs":980,"decodeTokens":500,"context":{"used":11100,"system":1500,"tools":7700,"messages":1900}}"#
     );
 }
 

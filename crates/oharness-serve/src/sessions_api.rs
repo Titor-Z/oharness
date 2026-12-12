@@ -22,9 +22,11 @@ use oharness_core::session_index::{self, Index};
 use oharness_core::session_meta::{self, SessionMeta};
 use oharness_core::sessions;
 use oharness_core::turn_event::TurnEvent;
+use oharness_cost::ledger::attribute;
 use oharness_cost::price::PricingTable;
 use oharness_cost::quote::{TurnQuote, default_pricing_path, quote_turn};
 
+/// 一轮对外的汇总。
 /// 一轮对外的汇总。
 pub struct TurnOutcome {
     /// 步数。
@@ -41,6 +43,57 @@ pub struct TurnOutcome {
     pub cached_tokens: u64,
     /// 本轮输出 token。
     pub output_tokens: u64,
+    /// 本轮模型请求墙钟时间（ms）。
+    pub llm_millis: u64,
+    /// 本轮工具执行时间（ms）。
+    pub tool_millis: u64,
+    /// 本轮首 token 延迟之和（ms）。
+    pub ttft_millis: u64,
+    /// 记录了首 token 延迟的步数。
+    pub ttft_steps: usize,
+    /// 本轮解码耗时之和（ms）。
+    pub decode_millis: u64,
+    /// 同一批步的提供方输出 token。
+    pub decode_tokens: u64,
+    /// 最后一步的上下文构成；没有用量时为 None。
+    pub context: Option<ContextUsage>,
+}
+
+/// 上下文的构成读数：总量取最后一步的提示词 token（provider 给的准确值），
+/// 三段按该步的字符占比分摊（`ledger::attribute` 的同一套规则）。
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    /// 已用上下文（提示词 token）。
+    pub used: u64,
+    /// 系统提示词。
+    pub system: u64,
+    /// 工具定义。
+    pub tools: u64,
+    /// 对话消息（历史 + 工具结果 + 用户输入）。
+    pub messages: u64,
+}
+
+impl ContextUsage {
+    /// 从一步的用量与字符构成算出三段读数。
+    /// @param prompt_tokens 该步的提示词 token（未命中 + 命中）。
+    /// @param composition 该步的字符构成：system、tools、history、tool_outputs、user。
+    pub fn split(prompt_tokens: u64, composition: [usize; 5]) -> Self {
+        let parts = attribute(
+            prompt_tokens,
+            composition[0],
+            composition[1],
+            composition[2],
+            composition[3],
+            composition[4],
+        );
+        ContextUsage {
+            used: prompt_tokens,
+            system: parts.system,
+            tools: parts.tools,
+            messages: parts.history + parts.tool_outputs + parts.user,
+        }
+    }
 }
 
 /// 一个已在内存里的会话。
@@ -457,6 +510,15 @@ impl Sessions {
                 .sum(),
             cached_tokens: summary.step_details.iter().map(|step| step.input_hit).sum(),
             output_tokens: summary.step_details.iter().map(|step| step.output).sum(),
+            llm_millis: summary.llm_millis,
+            tool_millis: summary.tool_millis,
+            ttft_millis: summary.ttft_millis,
+            ttft_steps: summary.ttft_steps,
+            decode_millis: summary.decode_millis,
+            decode_tokens: summary.decode_tokens,
+            context: summary.step_details.last().map(|step| {
+                ContextUsage::split(step.input_miss + step.input_hit, step.composition_chars)
+            }),
         })
     }
 
@@ -806,7 +868,13 @@ fn history(entries: &[SessionEntry]) -> Value {
                 "text": collect_text(content),
                 "time": time,
             })),
-            Message::Assistant { content, usage, .. } => messages.push(json!({
+            Message::Assistant {
+                content,
+                usage,
+                timing,
+                composition,
+                ..
+            } => messages.push(json!({
                 "role": "assistant",
                 "text": collect_text(content),
                 "time": time,
@@ -817,6 +885,10 @@ fn history(entries: &[SessionEntry]) -> Value {
                     "cached": usage.cache_read,
                     "output": usage.output,
                 },
+                "timing": timing,
+                "context": composition.map(|chars| {
+                    ContextUsage::split(usage.input + usage.cache_read, chars)
+                }),
             })),
             Message::ToolResult { .. } => {}
         }
@@ -824,24 +896,33 @@ fn history(entries: &[SessionEntry]) -> Value {
     Value::Array(messages)
 }
 
-/// 工具结果表：调用 id → （结果正文，是否错误）。
-fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool)> {
+/// 工具结果表：调用 id → （结果正文，是否错误，分派时刻，结果时刻）。
+fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool, Option<u64>, u64)> {
     let mut results = HashMap::new();
     for entry in entries {
         let SessionEntry::Message {
+            timestamp,
             message:
                 Message::ToolResult {
                     tool_call_id,
                     content,
                     is_error,
+                    call_time,
                     ..
                 },
-            ..
         } = entry
         else {
             continue;
         };
-        results.insert(tool_call_id.clone(), (collect_text(content), *is_error));
+        results.insert(
+            tool_call_id.clone(),
+            (
+                collect_text(content),
+                *is_error,
+                *call_time,
+                timestamp.parse::<u64>().unwrap_or(0),
+            ),
+        );
     }
     results
 }
@@ -849,7 +930,7 @@ fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool)> {
 /// 一条助手消息里的工具调用，带上各自的结果。
 fn tool_calls_of(
     content: &[ContentBlock],
-    results: &HashMap<String, (String, bool)>,
+    results: &HashMap<String, (String, bool, Option<u64>, u64)>,
 ) -> Vec<Value> {
     content
         .iter()
@@ -859,9 +940,11 @@ fn tool_calls_of(
                 name,
                 arguments,
             } => {
-                let (output, is_error) = results
+                let (output, is_error, call_time, result_time) = results
                     .get(id)
-                    .map(|(text, error)| (text.clone(), *error))
+                    .map(|(text, error, call_time, result_time)| {
+                        (text.clone(), *error, *call_time, Some(*result_time))
+                    })
                     .unwrap_or_default();
                 Some(json!({
                     "id": id,
@@ -869,6 +952,8 @@ fn tool_calls_of(
                     "arguments": arguments.to_string(),
                     "output": output,
                     "isError": is_error,
+                    "callTime": call_time,
+                    "resultTime": result_time,
                 }))
             }
             _ => None,

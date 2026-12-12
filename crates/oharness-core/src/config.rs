@@ -319,7 +319,10 @@ fn load_document(db: &nodblite::Database) -> Result<Option<Config>, String> {
     let value = serde_json::Value::Object(document);
     let mut body = value.get("body").cloned().unwrap_or(value);
     // 旧配置里有已废弃的 `agent.maxSteps`：读入时丢掉，否则 `deny_unknown_fields` 会拒绝。
-    if let Some(agent) = body.get_mut("agent").and_then(serde_json::Value::as_object_mut) {
+    if let Some(agent) = body
+        .get_mut("agent")
+        .and_then(serde_json::Value::as_object_mut)
+    {
         agent.remove("maxSteps");
     }
     serde_json::from_value(body)

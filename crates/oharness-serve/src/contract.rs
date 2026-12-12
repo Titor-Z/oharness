@@ -6,6 +6,8 @@
 
 use serde::Serialize;
 
+use crate::sessions_api::ContextUsage;
+
 /// 推给前端的一帧事件。
 #[derive(Debug, Clone, Serialize)]
 #[serde(
@@ -60,6 +62,20 @@ pub enum OharnessEvent {
         cached_tokens: u64,
         /// 本轮输出 token。
         output_tokens: u64,
+        /// 本轮模型请求墙钟时间（ms）。
+        llm_ms: u64,
+        /// 本轮工具执行时间（ms）。
+        tool_ms: u64,
+        /// 本轮首 token 延迟之和（ms）。
+        ttft_ms: u64,
+        /// 记录了首 token 延迟的步数。
+        ttft_steps: usize,
+        /// 本轮解码耗时之和（ms）。
+        decode_ms: u64,
+        /// 同一批步的提供方输出 token。
+        decode_tokens: u64,
+        /// 最后一步的上下文构成；没有用量时为 None。
+        context: Option<ContextUsage>,
     },
     /// 出错。前端应结束流式态并展示该文案。
     Error {

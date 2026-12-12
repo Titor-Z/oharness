@@ -49,6 +49,65 @@ body[data-ds-dark-theme] {
 }
 
 /*
+ * HUD 的统计弹窗皮肤：会话统计、Token 用量、上下文构成三块共用
+ * （dsh `stat-dialog.module.css` 与 `ContextMeter.module.css` 的公共部分）。
+ * 定位（贴哪个边、向上多少）、宽度与内边距留在各自组件里。
+ */
+.stat-panel {
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-lg);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+
+.stat-panel-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.stat-panel-title-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stat-panel-title-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-panel-rule {
+  margin-bottom: 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.stat-panel-details {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.stat-panel-details dt,
+.stat-panel-details dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.stat-panel-details dd {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/*
  * dsh 在运行时把用户字体设置写进这四个变量（由主题插件写入 body）。
  * 我们的字体设置界面做出来之前，先把 dsh 的默认值固化在这里，
  * 保证引用它们的样式有值可解析。

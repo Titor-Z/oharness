@@ -370,3 +370,11 @@
 - 定位与跳转：`Transcript.svelte` 新增 `.transcript` 包装（`position: relative` + `container-type: inline-size`）作为书签栏的定位与容器查询单位；每轮的 `user-row` 与 `assistant` 打 `data-turn` 锚点，滚动事件按 `requestAnimationFrame` 合并重算当前轮（视口上沿往下 8px），点击书签把该轮顶部对齐视口上沿 16px，`prefers-reduced-motion` 时改为瞬时跳转。
 - 跟底冲突：跳向历史位置后跟底逻辑会把视图拽回底部，故 `ScrollFollow` 新增 `release()`，在跳转前主动脱离跟底，由后续滚动事件重新判定。
 - 实测：`svelte-check` 0/0（含两条 `line-clamp` 标准属性补齐）、`vite build` 通过；真实会话下的悬停、跳转与暗色材质待手测。
+
+### 议题三十三：会话统计条与上下文环的数据来源（TL20261213T013524）
+
+- 参照 dsh：composer 下方 `.dock` 两片读数（`ui-chat/StatsPills.tsx`）+ 上下文环（`ui-conversation/skeleton/ContextMeter.tsx`）。文案与几何照搬，`stats.counts` = `{turns} 轮 {steps} 步`、`stats.cacheHit` = `缓存命中 {percent}%`，`·` 两侧各 6px（`StatsPills.module.css` 的 `.sep`）。
+- 差异一（用户要求）：dsh 在没有计时读数的会话里把统计片退成纯文字（`StatsPills.tsx`：`if (stats.llmMs <= 0 && …) return <PlainPill/>`），点击无反应。这里改成常驻按钮，点开固定给出「会话统计」标题行与 `{轮} 轮 {步} 步`，明细四行（模型用时 / 工具调用用时 / 首 token 平均（TTFT）/ 输出速度（TPS））按数据有无渲染；没有明细时不画标题下的分隔线与空列表。
+- 差异二（数据来源）：dsh 的环读 `contextPressure` 投影（提供方样本 + 表面增量重估），三段构成读启发式 `contextBreakdown`。我们没有投影层，环的总量取最后一条助手消息的 `usage.input`（提示词总数，含缓存命中），构成取该步日志里的 `composition` 五段字符，按 `ledger::attribute` 同一套规则分摊成 system / tools / messages（history + tool_outputs + user）。
+- 迁移口径：`composition` 是本次新加的日志字段，旧会话没有。旧会话仍显示环与百分比（总量可从 `usage.input` 得到），但点开面板只有标题与整条进度条，不列三段，避免出现三条 0。dsh 同样在 `breakdown === undefined` 时省略行。
+- 校验：`oh-1797014201018-5e3a`（8 轮 171 步、无 `timing`）第一片现为按钮，点开 `会话统计　8 轮 171 步`，`aria-expanded=true`，点外部收起；同会话环读 `12%`，面板 `上下文已用 12%　~118K / 1M`。`svelte-check` 0/0、`vite build` 通过。

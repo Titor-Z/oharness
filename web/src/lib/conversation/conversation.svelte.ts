@@ -1,7 +1,8 @@
 import { TurnClient } from "@/lib/api/turnClient";
-import type { TurnDone } from "@/lib/api/events";
+import type { TurnDone, ContextUsage } from "@/lib/api/events";
 import type { HistoryMessage } from "@/lib/api/sessionsClient";
 import { StreamBuffer } from "@/lib/conversation/streamBuffer";
+import { emptyStats, foldSessionStats, type SessionStats } from "@/lib/conversation/sessionStats";
 
 /** 一条消息：用户输入，或模型的一步输出。 */
 export interface TurnMessage {
@@ -66,8 +67,10 @@ export class ConversationStore {
   public lastDone = $state<TurnDone | null>(null);
   /** 最近一轮的耗时（ms）；进行中为 null。 */
   public lastDurationMs = $state<number | null>(null);
-  /** 会话累计：轮数、步数、token 三桶、解码总耗时。 */
-  public session = $state({ turns: 0, steps: 0, input: 0, cached: 0, output: 0, durationMs: 0 });
+  /** 会话累计：同一批字段的折叠值（旧会话回放时从日志重算）。 */
+  public session = $state<SessionStats>(emptyStats());
+  /** 最后一步的上下文构成（总量 + 三段）；没有用量时为 null。 */
+  public context = $state<ContextUsage | null>(null);
   /** 当前会话 id；由外层在打开或新建会话时写入。 */
   public sessionId = $state<string | null>(null);
   /** 一轮跑完后的回调；由 Shell 注入，避免与 sessions store 互相 import。 */
@@ -81,6 +84,9 @@ export class ConversationStore {
 
   /** 本轮 token 用量，`finish` 时写进消息并累计到会话。 */
   private pending: TurnUsage | null = null;
+
+  /** 本轮的耗时读数，`finish` 时累计到会话。 */
+  private pendingTiming = { llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 };
 
   /** 本轮步数，`finish` 时累计到会话。 */
   private pendingSteps = 0;
@@ -134,6 +140,15 @@ export class ConversationStore {
           output: result.outputTokens,
         };
         this.pendingSteps = result.steps;
+        this.pendingTiming = {
+          llmMs: result.llmMs,
+          toolMs: result.toolMs,
+          ttftMs: result.ttftMs,
+          ttftSteps: result.ttftSteps,
+          decodeMs: result.decodeMs,
+          decodeTokens: result.decodeTokens,
+        };
+        this.context = result.context;
         this.finish();
         this.onTurnDone?.(this.sessionId);
       },
@@ -170,6 +185,8 @@ export class ConversationStore {
     this.lastDurationMs = null;
     this.pending = null;
     this.pendingSteps = 0;
+    this.pendingTiming = { llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 };
+    this.context = null;
     this.startedAt = 0;
     this.messages = messages.map((message) => ({
       role: message.role,
@@ -188,14 +205,18 @@ export class ConversationStore {
       usage: message.usage ?? null,
       cancelled: false,
     }));
-    this.session = {
-      turns: this.messages.filter((message) => message.role === "user").length,
-      steps: this.messages.filter((message) => message.role === "assistant").length,
-      input: this.messages.reduce((sum, message) => sum + (message.usage?.input ?? 0), 0),
-      cached: this.messages.reduce((sum, message) => sum + (message.usage?.cached ?? 0), 0),
-      output: this.messages.reduce((sum, message) => sum + (message.usage?.output ?? 0), 0),
-      durationMs: 0,
-    };
+    // 读数从日志折叠，重开会话后与在本进程里跑完时一致。
+    this.session = foldSessionStats(messages);
+    // 上下文占用取最后一条带用量的助手消息（服务端已分摊好构成）；
+    // 旧日志没有构成，按提示词总数记整条，环与百分比照常显示。
+    const lastAssistant = messages.findLast(
+      (message) => message.role === "assistant" && message.usage !== undefined,
+    );
+    this.context =
+      lastAssistant?.context ??
+      (lastAssistant?.usage === undefined
+        ? null
+        : { used: lastAssistant.usage.input, system: 0, tools: 0, messages: 0 });
   }
 
   /** 把正文增量拼到当前步上。 */
@@ -267,7 +288,12 @@ export class ConversationStore {
       last.usage = this.pending;
       this.session.turns += 1;
       this.session.steps += this.pendingSteps;
-      this.session.durationMs += this.lastDurationMs ?? 0;
+      this.session.llmMs += this.pendingTiming.llmMs;
+      this.session.toolMs += this.pendingTiming.toolMs;
+      this.session.ttftMs += this.pendingTiming.ttftMs;
+      this.session.ttftSteps += this.pendingTiming.ttftSteps;
+      this.session.decodeMs += this.pendingTiming.decodeMs;
+      this.session.decodeTokens += this.pendingTiming.decodeTokens;
       if (this.pending !== null) {
         this.session.input += this.pending.input;
         this.session.cached += this.pending.cached;

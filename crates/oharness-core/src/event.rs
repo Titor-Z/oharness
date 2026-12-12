@@ -129,6 +129,12 @@ pub enum Message {
         /// 该步使用的思考档。
         #[serde(rename = "thinkingLevel", default)]
         thinking_level: Option<String>,
+        /// 该步的时间事实；旧日志没有该字段。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing: Option<StepTiming>,
+        /// 该步请求的字符构成：system、tools、history、tool_outputs、user；旧日志没有该字段。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        composition: Option<[usize; 5]>,
     },
     /// 工具结果。
     ToolResult {
@@ -143,7 +149,24 @@ pub enum Message {
         /// 是否为错误结果。
         #[serde(rename = "isError", default)]
         is_error: bool,
+        /// 工具分派时刻（epoch 毫秒），与结果时间配对算工具耗时；旧日志没有该字段。
+        #[serde(rename = "callTime", default, skip_serializing_if = "Option::is_none")]
+        call_time: Option<u64>,
     },
+}
+
+/// 一步的时间事实，折叠方式与 dsh `session-stats` 的 `sessionStats` 投影一致：
+/// `llmMs` 取 `completed - start`，`ttftMs` 取 `firstToken - start`，
+/// `decodeMs` 取 `completed - firstToken`（只在有首 token 与用量的步上累计）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepTiming {
+    /// 发起请求时刻（epoch 毫秒）。
+    pub start: u64,
+    /// 消息组装完成时刻（epoch 毫秒）。
+    pub completed: u64,
+    /// 首个非空增量到达时刻；整步没有输出时为 None。
+    pub first_token: Option<u64>,
 }
 
 /// 内容块。类型名与 Pi 一致：`text`、`thinking`、`toolCall`。

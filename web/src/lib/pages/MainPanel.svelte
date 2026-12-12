@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import FishLogo from "@/lib/ui/icons/FishLogo.svelte";
   import ComposerCard from "@/lib/blocks/ComposerCard.svelte";
-  import StatsPills from "@/lib/blocks/StatsPills.svelte";
+  import Hud from "@/lib/blocks/Hud.svelte";
   import Transcript from "@/lib/blocks/Transcript.svelte";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
 
@@ -130,7 +130,7 @@
           busy={conversation.streaming}
         />
         </div>
-        <StatsPills />
+        <Hud />
       </div>
     </div>
   {/if}

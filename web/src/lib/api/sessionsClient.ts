@@ -1,4 +1,5 @@
 import { request } from "@/lib/api/bridge";
+import type { ContextUsage } from "@/lib/api/events";
 
 /**
  * 会话接口客户端。
@@ -83,6 +84,10 @@ export interface HistoryToolCall {
   output: string;
   /** 是否为错误结果。 */
   isError: boolean;
+  /** 分派时刻（epoch 毫秒）；旧日志没有。 */
+  callTime?: number | null;
+  /** 结果时刻（epoch 毫秒）。 */
+  resultTime?: number | null;
 }
 
 /** 从日志回放出来的一条消息（形状取自 `sessions_api.rs` 的 `history`）。 */
@@ -106,6 +111,17 @@ export interface HistoryMessage {
     /** 输出 token。 */
     output: number;
   };
+  /** 该步的时间事实（折在会话统计里用）；旧日志没有。 */
+  timing?: {
+    /** 发起请求时刻。 */
+    start: number;
+    /** 消息组装完成时刻。 */
+    completed: number;
+    /** 首个非空增量到达时刻。 */
+    firstToken: number | null;
+  } | null;
+  /** 该步的上下文构成；旧日志没有。 */
+  context?: ContextUsage | null;
 }
 
 /** 单个会话：摘要 + 历史。 */

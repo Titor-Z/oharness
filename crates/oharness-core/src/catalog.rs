@@ -4,10 +4,9 @@
 //! 不含指向本机网关的供应商（那类由 `import-pi` 写入用户配置）。
 //! 数据取自 pi 的 `packages/ai/catalog/providers/` 与本地 `models-store.json`。
 
-
 use crate::model::Api;
-use crate::model::Effort;
 use crate::model::Compat;
+use crate::model::Effort;
 use crate::model::InputModality;
 use crate::model::Model;
 use crate::model::Provider;

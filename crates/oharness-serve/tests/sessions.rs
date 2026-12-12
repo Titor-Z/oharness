@@ -37,6 +37,8 @@ fn append_turn(log: &SessionLog) {
             },
             stop_reason: None,
             thinking_level: Some("low".to_string()),
+            timing: None,
+            composition: None,
         },
     })
     .expect("写助手消息");

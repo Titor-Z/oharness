@@ -14,6 +14,7 @@ use crate::event::Message;
 use crate::event::NewSession;
 use crate::event::SessionEntry;
 use crate::event::SessionLog;
+use crate::event::StepTiming;
 use crate::event::Usage;
 use crate::event::now_millis;
 use crate::llm::{self, ProviderConfig};
@@ -110,6 +111,18 @@ pub struct TurnSummary {
     pub reply: String,
     /// 逐步用量，用于逐轮记账。
     pub step_details: Vec<StepUsage>,
+    /// 本轮各步「发起请求 → 流结束」的墙钟时间之和（ms）。
+    pub llm_millis: u64,
+    /// 本轮工具执行时间之和（ms）。
+    pub tool_millis: u64,
+    /// 本轮各步首 token 延迟之和（ms）。
+    pub ttft_millis: u64,
+    /// 记录了首 token 延迟的步数。
+    pub ttft_steps: usize,
+    /// 解码耗时之和（ms，只在有首 token 的步上累计）。
+    pub decode_millis: u64,
+    /// 同一批步的提供方输出 token。
+    pub decode_tokens: u64,
 }
 
 /// agent 实例。
@@ -309,6 +322,14 @@ impl Agent {
 
         let mut total = Usage::default();
         let mut step_details: Vec<StepUsage> = Vec::new();
+        // 耗时五项：模型请求墙钟、工具执行、首 token 延迟及其步数、解码耗时与 token，
+        // 定义与 dsh `session-stats` 的 `sessionStats` 投影逐字对齐。
+        let mut llm_millis = 0u64;
+        let mut tool_millis = 0u64;
+        let mut ttft_millis = 0u64;
+        let mut ttft_steps = 0usize;
+        let mut decode_millis = 0u64;
+        let mut decode_tokens = 0u64;
 
         // 不设步数上限：交互式会话由人随时打断，循环开销按请求计费。
         #[allow(clippy::infinite_loop)]
@@ -329,16 +350,34 @@ impl Agent {
                 &assemble_tools(&tool_names, &extra),
                 provider.compat.supports_strict_mode(),
             );
+            let step_start = now_millis().parse::<u64>().unwrap_or(0);
+            // 首个过程事件即首个非空增量到达时刻。
+            let mut first_token: Option<u64> = None;
+            let mut sink = |event: TurnEvent<'_>| {
+                if first_token.is_none() {
+                    first_token = now_millis().parse::<u64>().ok();
+                }
+                on_event(event);
+            };
             let completion =
-                llm::stream_completion(provider, &messages, &tools, cancelled, on_event)?;
+                llm::stream_completion(provider, &messages, &tools, cancelled, &mut sink)?;
+            let completed = now_millis().parse::<u64>().unwrap_or(step_start);
+            llm_millis += completed.saturating_sub(step_start);
+            if let Some(first) = first_token {
+                ttft_millis += first.saturating_sub(step_start);
+                ttft_steps += 1;
+                decode_millis += completed.saturating_sub(first);
+                decode_tokens += completion.usage.output;
+            }
             accumulate(&mut total, &completion.usage);
+            let composition_chars = self.breakdown(&system_prompt, &tools);
             step_details.push(StepUsage {
                 ts_millis: now_millis().parse().unwrap_or(0),
                 input_miss: completion.usage.input,
                 input_hit: completion.usage.cache_read,
                 output: completion.usage.output,
                 model: provider.model.clone(),
-                composition_chars: self.breakdown(&system_prompt, &tools),
+                composition_chars,
             });
 
             self.push(Message::Assistant {
@@ -348,6 +387,12 @@ impl Agent {
                 usage: completion.usage.clone(),
                 stop_reason: completion.stop_reason.clone(),
                 thinking_level: Some(runtime.thinking_level.clone()),
+                timing: Some(StepTiming {
+                    start: step_start,
+                    completed,
+                    first_token,
+                }),
+                composition: Some(composition_chars),
             })?;
 
             let calls = tool_calls(&completion.content);
@@ -357,6 +402,12 @@ impl Agent {
                     usage: total,
                     reply: text_of(&completion.content),
                     step_details,
+                    llm_millis,
+                    tool_millis,
+                    ttft_millis,
+                    ttft_steps,
+                    decode_millis,
+                    decode_tokens,
                 });
             }
 
@@ -367,6 +418,7 @@ impl Agent {
                 }
                 // 参数是 JSON 值，事件里给原始文本，前端按工具名自行取字段。
                 let arguments_text = arguments.to_string();
+                let call_time = now_millis().parse::<u64>().ok();
                 on_event(TurnEvent::ToolStart {
                     id: &id,
                     name: &name,
@@ -379,6 +431,10 @@ impl Agent {
                     &self.config.mcp_tools,
                 )
                 .execute(&name, &arguments, &self.config.cwd);
+                let tool_end = now_millis().parse::<u64>().ok();
+                if let (Some(start), Some(end)) = (call_time, tool_end) {
+                    tool_millis += end.saturating_sub(start);
+                }
                 on_event(TurnEvent::ToolEnd {
                     id: &id,
                     name: &name,
@@ -392,6 +448,7 @@ impl Agent {
                         text: outcome.content,
                     }],
                     is_error: outcome.is_error,
+                    call_time,
                 })?;
             }
         }

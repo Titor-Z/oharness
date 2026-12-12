@@ -13,9 +13,9 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::model::Api;
 use crate::model::Compat;
+use crate::model::Effort;
 use crate::model::InputModality;
 use crate::model::ModelPatch;
-use crate::model::Effort;
 
 /// 把 pi 的 `thinkingLevelMap` 换成我们的档位声明。
 ///
