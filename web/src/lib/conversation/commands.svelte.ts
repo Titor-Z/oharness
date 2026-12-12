@@ -1,6 +1,9 @@
 import { CommandsClient } from "@/lib/api/commandClient";
 import type { CommandDirectory, CommandRow, SkillRow } from "@/lib/api/commandClient";
 import { settings } from "@/lib/settings/settings.svelte.ts";
+import { rank } from "@/lib/conversation/fuzzy.ts";
+import type { MenuItem } from "@/lib/blocks/menuItem.ts";
+import type { IconGlyph } from "@/lib/ui/icons/artwork.ts";
 
 /** 解析后的指令行。 */
 export interface CommandLine {
@@ -12,12 +15,14 @@ export interface CommandLine {
 
 /** 输入框里正在输入的触发片段。 */
 export interface TriggerHit {
-  /** `/` 在文本里的字符位置。 */
+  /** 触发字符在文本里的位置。 */
   start: number;
-  /** `/` 到光标之间的查询串。 */
+  /** 触发字符到光标之间的查询串。 */
   query: string;
   /** 是否位于文本开头。 */
   leading: boolean;
+  /** 是否处于 `@"...` 引号态（路径含空白时用）。 */
+  quoted: boolean;
 }
 
 /** 名字是否合法：小写字母、数字、`-`、`_` 或中文。 */
@@ -67,12 +72,29 @@ function boundaryOk(draft: string, index: number): boolean {
  * 在光标处识别触发。
  * @param draft 整段草稿。
  * @param caret 光标位置（字符下标）。
+ * @param char 触发字符：`/` 指令或 `@` 引用。
  */
-export function detectTrigger(draft: string, caret: number): TriggerHit | null {
+export function detectTrigger(
+  draft: string,
+  caret: number,
+  char: "/" | "@" = "/",
+): TriggerHit | null {
   const head = draft.slice(0, caret);
+  if (char === "@") {
+    // 引号态：`@"` 之后到光标可以含空白，直到出现收尾引号。
+    const quote = head.lastIndexOf('@"');
+    if (quote >= 0 && !head.slice(quote + 2).includes('"')) {
+      return {
+        start: quote,
+        query: head.slice(quote + 2),
+        leading: head.slice(0, quote).trim() === "",
+        quoted: true,
+      };
+    }
+  }
   const match = /[^\s]*$/.exec(head);
   const token = match === null ? "" : match[0];
-  const offset = token.lastIndexOf("/");
+  const offset = token.lastIndexOf(char);
   if (offset < 0) return null;
   const index = head.length - token.length + offset;
   if (!boundaryOk(draft, index)) return null;
@@ -80,40 +102,34 @@ export function detectTrigger(draft: string, caret: number): TriggerHit | null {
     start: index,
     query: draft.slice(index + 1, caret),
     leading: draft.slice(0, index).trim() === "",
+    quoted: false,
   };
 }
 
-/** 菜单里的一行。 */
-export interface MenuRow {
-  /** 行属于哪一类。 */
-  kind: "command" | "skill";
-  /** 注册名（不含斜杠），用于显示与补全。 */
-  name: string;
-  /** 显示标题。 */
-  title: string;
-  /** 一句话说明。 */
-  description: string;
-  /** 参数提示；没有时为空串。 */
-  hint: string;
-}
+/** 指令行的图标：与 dsh 的菜单字形对齐，未知指令回落星形。 */
+const COMMAND_GLYPHS: Record<string, IconGlyph> = {
+  model: "sparkle",
+  thinking: "think-outline",
+  permission: "shield-outline",
+  compact: "compact-outline",
+  new: "plus-outline",
+  help: "question-outline",
+};
 
-/** 是否是有序子序列匹配（大小写不敏感）。 */
-function subsequence(haystack: string, needle: string): boolean {
-  let index = 0;
-  const target = needle.toLowerCase();
-  for (const item of haystack.toLowerCase()) {
-    if (item === target[index]) index += 1;
-    if (index === target.length) return true;
+/**
+ * 行尾策略的名字：按「指令显示」偏好出英文、中文或两者。
+ * @param name 指令名。
+ * @param alias 中文别名。
+ */
+function labelsOf(name: string, alias: string): { name: string | null; alias: string | null } {
+  switch (settings.commandLabels) {
+    case "en":
+      return { name, alias: null };
+    case "zh":
+      return { name: null, alias };
+    default:
+      return { name, alias: alias === name ? null : alias };
   }
-  return target.length === 0;
-}
-
-/** 一行的匹配档位：0 前缀、1 子序列、2 不匹配。 */
-function rank(text: string, query: string): number {
-  if (query === "") return 0;
-  const lowered = text.toLowerCase();
-  if (lowered.startsWith(query.toLowerCase())) return 0;
-  return subsequence(text, query) ? 1 : 2;
 }
 
 /** 指令目录：客户端指令与技能。 */
@@ -172,7 +188,7 @@ export class CommandsStore {
    * 按查询串给出菜单行：指令在前、技能在后，各自按匹配档位排序。
    * @param query `/` 之后到光标的查询串。
    */
-  public rows(query: string): MenuRow[] {
+  public rows(query: string): MenuItem[] {
     const commands = this.commands
       .map((row) => ({
         rank: Math.min(
@@ -180,13 +196,7 @@ export class CommandsStore {
           rank(row.title, query),
           ...row.aliases.map((alias) => rank(alias, query)),
         ),
-        row: {
-          kind: "command" as const,
-          name: row.name,
-          title: row.title,
-          description: row.description,
-          hint: row.aliases[0] ?? row.name,
-        },
+        row: this.commandItem(row),
       }))
       .filter((item) => item.rank < 2)
       .sort((left, right) => left.rank - right.rank)
@@ -195,18 +205,50 @@ export class CommandsStore {
       .filter((row) => !row.disabled)
       .map((row) => ({
         rank: Math.min(rank(row.name, query), rank(row.title, query)),
-        row: {
-          kind: "skill" as const,
-          name: row.name,
-          title: row.title,
-          description: row.description,
-          hint: row.name,
-        },
+        row: this.skillItem(row),
       }))
       .filter((item) => item.rank < 2)
       .sort((left, right) => left.rank - right.rank)
       .map((item) => item.row);
     return [...commands, ...skills];
+  }
+
+  /**
+   * 指令行的菜单形态；行尾名字按「指令显示」偏好出英文、中文或两者。
+   * @param row 目录里的指令行。
+   */
+  private commandItem(row: CommandRow): MenuItem {
+    const alias = row.aliases[0] ?? row.name;
+    const labels = labelsOf(row.name, alias);
+    return {
+      kind: "command",
+      key: `command/${row.name}`,
+      group: "指令",
+      icon: COMMAND_GLYPHS[row.name] ?? "sparkle",
+      name: row.name,
+      title: row.title,
+      detail: row.description,
+      nameLabel: labels.name,
+      aliasLabel: labels.alias,
+    };
+  }
+
+  /**
+   * 技能行的菜单形态。
+   * @param row 目录里的技能行。
+   */
+  private skillItem(row: SkillRow): MenuItem {
+    return {
+      kind: "skill",
+      key: `skill/${row.name}`,
+      group: "技能",
+      icon: "skill-outline",
+      name: row.name,
+      title: row.title,
+      detail: row.description,
+      nameLabel: settings.commandLabels === "zh" ? null : `/${row.name}`,
+      aliasLabel: null,
+    };
   }
 
   /** 全部指令的单行速查，供 `/help` 用；命令名口径与 `/` 菜单一致。 */

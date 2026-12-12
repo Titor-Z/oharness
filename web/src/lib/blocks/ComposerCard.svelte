@@ -8,9 +8,14 @@
   import PermissionPanel from "@/lib/blocks/PermissionPanel.svelte";
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
   import { commands, detectTrigger, parseCommand } from "@/lib/conversation/commands.svelte.ts";
-  import type { MenuRow } from "@/lib/conversation/commands.svelte.ts";
+  import type { TriggerHit } from "@/lib/conversation/commands.svelte.ts";
+  import type { MenuItem } from "@/lib/blocks/menuItem.ts";
   import CommandMenu from "@/lib/blocks/CommandMenu.svelte";
+  import DraftEditor from "@/lib/composer/DraftEditor.svelte";
+  import { references } from "@/lib/conversation/references.svelte.ts";
+  import type { Chip } from "@/lib/composer/chipMeta";
   import { effortLabel } from "@/lib/conversation/presentation";
   import {
     POLICY_OPTIONS,
@@ -41,11 +46,16 @@
   /** 卡片当前处于哪种形态：输入框或三种选择面板。 */
   let composerMode = $state<"input" | "model" | "thinking" | "permission">("input");
 
-  // 面板收起后把焦点交还输入框；草稿与光标之外的一切都保持原样。
-  $effect(() => {
-    if (composerMode !== "input") return;
-    editor?.focus();
-  });
+  /**
+   * 收起弹窗并把焦点、光标交还输入框。
+   *
+   * 焦点要等一帧再放：弹窗里的行被移除时浏览器会把焦点退回 body，
+   * 同一帧内设的焦点会被这次退回覆盖。
+   */
+  function closePanel(): void {
+    composerMode = "input";
+    requestAnimationFrame(() => editor?.focus());
+  }
 
   /** 当前会话；与模型 chip 同一套查找顺序。 */
   const currentSession = $derived(
@@ -81,32 +91,43 @@
     busy = false,
   }: Props = $props();
 
+  /** 草稿文本（编辑器序列化结果）。 */
   let draft = $state("");
-  let editor = $state<HTMLTextAreaElement | null>(null);
+  /** 编辑器实例；文本操作都走它。 */
+  let editor = $state<
+    | {
+        readText: () => string;
+        replaceText: (start: number, end: number, text: string) => void;
+        insertChip: (chip: Chip, start: number, end: number) => void;
+        insertText: (text: string) => void;
+        focus: () => void;
+        clear: () => void;
+        undo: () => void;
+        redo: () => void;
+      }
+    | undefined
+  >();
   /** 指令被拒绝时的提示；非空时显示在输入框下方。 */
   let notice = $state<string | null>(null);
   /** 提示的自动清除定时器。 */
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-  /** 指令菜单是否展开。 */
-  let paletteOpen = $state(false);
-  /** 菜单候选行。 */
-  let paletteRows = $state<MenuRow[]>([]);
+  /** 当前展开的是哪种触发：`/` 指令或 `@` 引用。 */
+  let paletteKind = $state<"slash" | "at" | null>(null);
+  /** 触发片段。 */
+  let paletteHit = $state<TriggerHit | null>(null);
   /** 菜单高亮下标。 */
   let paletteActive = $state(0);
-  /** 触发 `/` 在草稿里的位置。 */
-  let paletteStart = $state(0);
-  /** 菜单打开时草稿是否以指令开头；决定的选中是执行还是补全。 */
-  let paletteLeading = $state(false);
-  /** 菜单是否还在等目录。 */
-  let paletteLoading = $state(false);
-  /** 目录加载失败文案。 */
-  let paletteError = $state<string | null>(null);
+  /** 菜单筛选词：默认跟着触发器后面的输入走，也可在菜单搜索栏里直接改。 */
+  let paletteQuery = $state("");
+  /** 被 Esc 关掉的触发片段；同片段重新出现时不自动弹回。 */
+  let paletteDismissed = $state<TriggerHit | null>(null);
   /** 卡片根元素；用于判定点击是否落在菜单外。 */
   let cardRoot: HTMLDivElement | undefined = $state();
 
   onMount(() => {
     void models.load();
     void commands.ensure();
+    void workspaces.load();
   });
 
   /**
@@ -126,6 +147,15 @@
       sessions.archived.find((row) => row.id === sessions.currentId) ??
       null,
   );
+
+  /**
+   * 引用候选的根目录：当前会话的工作区优先；
+   * 还没建会话（首启直接打 `@`）时用左栏当前工作区，否则 `@` 永远查不到文件。
+   */
+  const cwd = $derived.by(() => {
+    const path = current?.workspacePath ?? workspaces.current;
+    return path === "" ? null : path;
+  });
 
   /** 当前会话用的模型；没有会话时用新会话默认。 */
   const activeModel = $derived(
@@ -148,109 +178,234 @@
 
   const empty = $derived(draft.trim() === "" || busy);
 
-  /** 输入时同步草稿并自动增高（上限由样式表控制）；同时清掉旧提示并刷新菜单。 */
-  function onInput(): void {
-    notice = null;
-    if (editor !== null) {
-      editor.style.height = "auto";
-      editor.style.height = `${editor.scrollHeight}px`;
-    }
-    refreshPalette();
-  }
+  /** 光标位置；补全与执行都要按它切分草稿。 */
+  let caretAt = $state(0);
 
-  // 点卡片以外的地方收起指令菜单；点卡片内部交给行自己的 onclick。
+  /** 菜单行：`/` 取指令目录，`@` 取引用候选。 */
+  const paletteRows = $derived<MenuItem[]>(
+    paletteKind === "at"
+      ? references.items()
+      : paletteKind === "slash"
+        ? commands.rows(paletteQuery)
+        : [],
+  );
+
+  /** 菜单是否还在等目录。 */
+  const paletteLoading = $derived(paletteKind === "at" ? references.loading : !commands.ready);
+
+  /** 目录加载失败文案。 */
+  const paletteError = $derived(paletteKind === "at" ? references.error : commands.error);
+
+  /** 查询串变化时把高亮收回第一行。 */
   $effect(() => {
-    if (!paletteOpen) return;
+    void paletteHit?.query;
+    paletteActive = 0;
+  });
+
+  // 点卡片以外的地方收起菜单；点卡片内部交给行自己的 onclick。
+  $effect(() => {
+    if (paletteKind === null) return;
     const onPointerDown = (event: PointerEvent): void => {
-      if (cardRoot?.contains(event.target as Node) !== true) paletteOpen = false;
+      if (cardRoot?.contains(event.target as Node) === true) return;
+      paletteDismissed = paletteHit;
+      closePalette();
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   });
 
-  /** 按当前光标刷新指令菜单。 */
-  function refreshPalette(): void {
-    if (editor === null) return;
-    const hit = detectTrigger(draft, editor.selectionStart ?? draft.length);
-    if (hit === null) {
-      paletteOpen = false;
-      return;
-    }
-    paletteStart = hit.start;
-    paletteLeading = hit.leading;
-    paletteOpen = true;
-    void fillPalette(hit.query);
+  /**
+   * 编辑器回报草稿与光标：同步状态并重算触发。
+   * @param info 草稿文本与光标偏移。
+   */
+  function onEditorCaret(info: { text: string; caret: number }): void {
+    notice = null;
+    draft = info.text;
+    caretAt = info.caret;
+    refreshPalette(info.text, info.caret);
   }
 
   /**
-   * 填菜单行；目录没就绪时先拉一次，拉完再填，失败则给出原因而不是一直转。
-   * @param query 查询串。
+   * 按光标识别触发并刷新菜单。
+   * @param text 草稿文本。
+   * @param caret 光标偏移。
    */
-  async function fillPalette(query: string): Promise<void> {
-    paletteLoading = !commands.ready && commands.error === null;
-    paletteError = commands.error;
-    if (!commands.ready && commands.error === null) await commands.ensure();
-    paletteRows = commands.rows(query);
-    paletteActive = 0;
-    paletteLoading = false;
-    paletteError = commands.error;
+  function refreshPalette(text: string, caret: number): void {
+    const hit = detectHit(text, caret);
+    if (hit === null) {
+      closePalette();
+      return;
+    }
+    if (
+      paletteDismissed !== null &&
+      paletteDismissed.start === hit.hit.start &&
+      paletteDismissed.query === hit.hit.query
+    ) {
+      closePalette();
+      return;
+    }
+    paletteDismissed = null;
+    paletteKind = hit.kind;
+    paletteHit = hit.hit;
+    // 每次重新触发都从编辑器里的词重新起算，不继承上一次搜索栏的内容。
+    paletteQuery = hit.hit.query;
+    if (hit.kind === "slash") void commands.ensure();
+    else references.search(cwd, hit.hit.query);
   }
 
-  /** 打开空查询的菜单（`+` 按钮同一入口）。 */
+  /**
+   * 取离光标最近的一个触发。
+   * @param text 草稿文本。
+   * @param caret 光标偏移。
+   */
+  function detectHit(
+    text: string,
+    caret: number,
+  ): { kind: "slash" | "at"; hit: TriggerHit } | null {
+    const slash = detectTrigger(text, caret, "/");
+    const at = detectTrigger(text, caret, "@");
+    if (slash === null && at === null) return null;
+    if (slash === null) return at === null ? null : { kind: "at", hit: at };
+    if (at === null) return { kind: "slash", hit: slash };
+    return at.start > slash.start ? { kind: "at", hit: at } : { kind: "slash", hit: slash };
+  }
+
+  /** 打开 `/` 菜单（`+` 按钮同一入口）。 */
   function openPalette(): void {
-    paletteStart = draft.length;
-    paletteLeading = false;
-    paletteOpen = true;
-    void fillPalette("");
+    notice = null;
     editor?.focus();
+    editor?.insertText("/");
   }
 
   /** 关闭菜单。 */
   function closePalette(): void {
-    paletteOpen = false;
+    paletteKind = null;
+    paletteHit = null;
+    paletteQuery = "";
+  }
+
+  /**
+   * 把一条引用路径序列化成 mention 文本。
+   * @param path 相对路径（目录带尾斜杠）。
+   */
+  function mentionText(path: string): string {
+    return /\s/.test(path) ? `@"${path}"` : `@${path}`;
   }
 
   /**
    * 选中菜单里的一行。
    *
-   * 技能只补全到草稿（`/技能名 ` 会产生模型消息，交给人按发送）；
-   * 指令在整段就是指令时直接执行，夹在文字中间时按补全处理。
+   * 指令在整段就是指令时直接执行，夹在文字中间时按补全处理；
+   * 技能、文件与目录一律插成 chip，后续参数继续在 chip 后面打。
    * @param row 选中的行。
    */
-  function acceptRow(row: MenuRow): void {
-    const caret = editor?.selectionStart ?? draft.length;
-    const before = draft.slice(0, paletteStart);
-    const after = draft.slice(caret);
+  function acceptRow(row: MenuItem): void {
+    const hit = paletteHit;
+    if (hit === null || editor === undefined) return;
+    const after = draft.slice(caretAt);
     closePalette();
-    // 整段以 `/` 开头时，选中即执行；`/` 之后剩下的文字当作指令参数。
-    if (row.kind === "command" && paletteLeading) {
+    if (row.kind === "command" && hit.leading) {
       void runCommand({ name: row.name, rawInput: after.trim() });
       return;
     }
-    const insert = `${before}/${row.name} ${after}`;
-    draft = insert;
-    const position = before.length + row.name.length + 2;
-    void Promise.resolve().then(() => {
-      if (editor === null) return;
-      editor.selectionStart = position;
-      editor.selectionEnd = position;
-      editor.style.height = "auto";
-      editor.style.height = `${editor.scrollHeight}px`;
-    });
+    switch (row.kind) {
+      case "command":
+        editor.insertChip({ kind: "command", text: `/${row.name}`, label: `/${row.name}` }, hit.start, caretAt);
+        break;
+      case "skill":
+        editor.insertChip({ kind: "skill", text: `/${row.name}`, label: `/${row.name}` }, hit.start, caretAt);
+        break;
+      case "session":
+        // 会话引用只发 `@session:<id>`，正文由服务端在 v2 展开。
+        editor.insertChip(
+          { kind: "session", text: `@session:${row.name}`, label: row.title },
+          hit.start,
+          caretAt,
+        );
+        break;
+      case "dir":
+      case "file": {
+        const path = row.name;
+        editor.insertChip(
+          {
+            kind: row.kind === "dir" ? "dir" : "file",
+            text: mentionText(path),
+            label: path,
+          },
+          hit.start,
+          caretAt,
+        );
+        if (row.kind === "file" && cwd !== null) references.confirm(cwd, path);
+        break;
+      }
+    }
+  }
+
+  /**
+   * 菜单搜索栏输入：只改筛选词，不动编辑器里的 `@` 触发片段。
+   * @param value 新的筛选词。
+   */
+  function setPaletteQuery(value: string): void {
+    paletteQuery = value;
+    paletteActive = 0;
+    if (paletteKind === "at") references.search(cwd, value);
+  }
+
+  /**
+   * 菜单搜索栏里的按键：上下移动、回车确认、Esc 收起并回到编辑器。
+   * @param event 键盘事件。
+   */
+  function onSearchKey(event: KeyboardEvent): void {
+    if (event.isComposing) return;
+    if (paletteKey(event)) {
+      event.preventDefault();
+      // Esc 关掉菜单后必须把焦点还给编辑器，否则接着打字会落进已卸载的搜索栏。
+      if (event.key === "Escape") editor?.focus();
+      return;
+    }
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closePalette();
+    editor?.focus();
+  }
+
+  /**
+   * 下钻目录：把触发片段换成 `@dir/` 纯文本，菜单留在原位继续筛。
+   * @param row 目录行。
+   */
+  function drillRow(row: MenuItem): void {
+    const hit = paletteHit;
+    if (hit === null || editor === undefined) return;
+    paletteDismissed = null;
+    editor.replaceText(hit.start, caretAt, `@${row.name}`);
   }
 
   /** 键盘：菜单展开时接管上下移动与确认，其余照旧。 */
   function onKeyDown(event: KeyboardEvent): void {
-    if (paletteOpen && !event.isComposing) {
+    if (event.isComposing) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) editor?.redo();
+      else editor?.undo();
+      return;
+    }
+    if (paletteKind !== null) {
       const handled = paletteKey(event);
       if (handled) {
         event.preventDefault();
         return;
       }
+      // 菜单开着但一行没有（比如刚下钻到空目录）：回车既不发送也不执行。
+      if (event.key === "Enter") {
+        event.preventDefault();
+        return;
+      }
     }
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter") return;
     event.preventDefault();
-    send();
+    if (event.shiftKey) editor?.insertText("\n");
+    else send();
   }
 
   /**
@@ -261,22 +416,26 @@
   function paletteKey(event: KeyboardEvent): boolean {
     switch (event.key) {
       case "ArrowDown":
-        paletteActive = paletteRows.length === 0 ? 0 : (paletteActive + 1) % paletteRows.length;
+        paletteActive = (paletteActive + 1) % paletteRows.length;
         return true;
       case "ArrowUp":
-        paletteActive =
-          paletteRows.length === 0
-            ? 0
-            : (paletteActive - 1 + paletteRows.length) % paletteRows.length;
+        paletteActive = (paletteActive - 1 + paletteRows.length) % paletteRows.length;
         return true;
-      case "Enter":
-      case "Tab": {
+      case "Enter": {
         const row = paletteRows[paletteActive];
         if (row === undefined) return false;
         acceptRow(row);
         return true;
       }
+      case "Tab": {
+        const row = paletteRows[paletteActive];
+        if (row === undefined) return false;
+        if (row.drill === true) drillRow(row);
+        else acceptRow(row);
+        return true;
+      }
       case "Escape":
+        paletteDismissed = paletteHit;
         closePalette();
         return true;
       default:
@@ -284,11 +443,12 @@
     }
   }
 
-  /** 清空草稿并复位高度。 */
+  /** 清空草稿。 */
   function clearDraft(): void {
     draft = "";
-    // 草稿是受控状态，清空后要把 textarea 高度也复位（auto 后由 rows=1 自动定高）。
-    if (editor !== null) editor.style.height = "auto";
+    caretAt = 0;
+    closePalette();
+    editor?.clear();
   }
 
   /**
@@ -298,9 +458,11 @@
    */
   function send(): void {
     if (empty) return;
-    const line = parseCommand(draft);
+    const text = editor?.readText() ?? draft;
+    const line = parseCommand(text);
     if (line === null) {
-      onSend?.(draft);
+      onSend?.(text);
+      closePalette();
       clearDraft();
       return;
     }
@@ -348,11 +510,32 @@
     clearDraft();
   }
 
-  /** 打开面板：先收起其它浮层，再把卡片切成面板态。 */
+  /**
+   * 打开/收起小弹窗：同一个 chip 再点一次收起，输入框始终留在原位。
+   * @param mode 弹窗类别。
+   */
   function openPanel(mode: "model" | "thinking" | "permission"): void {
-    paletteOpen = false;
+    closePalette();
+    if (composerMode === mode) {
+      closePanel();
+      return;
+    }
     composerMode = mode;
   }
+
+  // 弹窗开着时点卡片以外的地方收起。
+  $effect(() => {
+    if (composerMode === "input") return;
+    const onPointerDown = (event: PointerEvent): void => {
+      // 点弹窗内部交给行自己处理；点 chip 交给它的 onclick 翻转，避免闪一下又开。
+      const target = event.target as Element | null;
+      if (target?.closest?.(".popover") != null) return;
+      if (target?.closest?.("[aria-haspopup]") != null) return;
+      closePanel();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  });
 
   /**
    * 内联参数切模型：`/model 供应商/模型`。
@@ -436,32 +619,39 @@
   class="glass-surface relative flex w-full flex-col gap-3 rounded-[28px] pt-2"
   bind:this={cardRoot}
 >
-  {#if composerMode === "input"}
-    <textarea
-      bind:this={editor}
-      bind:value={draft}
-      rows="1"
-      class="min-h-[52px] w-full resize-none border-0 bg-transparent px-3.5 pt-1 pb-0 text-[length:var(--dsh-content-font-size,14px)]/[24px] text-ink outline-none placeholder:text-caption"
-      {placeholder}
-      oninput={onInput}
-      onkeydown={onKeyDown}
-      aria-label="消息输入"
-    ></textarea>
-  {:else if composerMode === "model"}
-    <ModelPanel onDone={() => (composerMode = "input")} />
-  {:else if composerMode === "thinking"}
-    <ThinkingPanel onDone={() => (composerMode = "input")} />
-  {:else}
-    <PermissionPanel onDone={() => (composerMode = "input")} />
+  <DraftEditor
+    bind:this={editor}
+    {placeholder}
+    onDraft={(text) => (draft = text)}
+    onCaret={onEditorCaret}
+    onKey={onKeyDown}
+  />
+
+  {#if composerMode !== "input"}
+    <div class="popover glass-surface" class:popover-right={composerMode !== "permission"}>
+      {#if composerMode === "model"}
+        <ModelPanel onDone={closePanel} />
+      {:else if composerMode === "thinking"}
+        <ThinkingPanel onDone={closePanel} />
+      {:else}
+        <PermissionPanel onDone={closePanel} />
+      {/if}
+    </div>
   {/if}
 
-  {#if paletteOpen}
+  {#if paletteKind !== null}
     <CommandMenu
       rows={paletteRows}
       active={paletteActive}
+      title={paletteKind === "at" ? "引用文件" : "指令"}
+      searchable={paletteKind === "at"}
+      query={paletteKind === "at" ? paletteQuery : ""}
+      onQuery={setPaletteQuery}
+      onSearchKey={onSearchKey}
       loading={paletteLoading}
       error={paletteError}
       onAccept={acceptRow}
+      onDrill={drillRow}
       onHover={(index) => (paletteActive = index)}
     />
   {/if}
@@ -485,7 +675,6 @@
         class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
         aria-haspopup="listbox"
         aria-expanded={composerMode === "permission"}
-        disabled={composerMode !== "input"}
         onclick={() => openPanel("permission")}
       >
         <Icon glyph="shield-outline" size={14} />
@@ -500,7 +689,6 @@
         class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
         aria-haspopup="listbox"
         aria-expanded={composerMode === "model"}
-        disabled={composerMode !== "input"}
         onclick={() => openPanel("model")}
       >
         <span class="truncate">{modelName}</span>
@@ -541,4 +729,22 @@
   </div>
 </div>
 
+<style>
+  /* 权限 / 模型 / 思考档的小弹窗：贴在按钮行上方，左侧 chip 靠左、右侧 chip 靠右。 */
+  .popover {
+    position: absolute;
+    bottom: 48px;
+    left: 8px;
+    z-index: 40;
+    box-sizing: border-box;
+    width: 340px;
+    max-width: calc(100% - 16px);
+    padding: 4px;
+    border-radius: var(--dsw-radius-lg);
+  }
 
+  .popover-right {
+    left: auto;
+    right: 8px;
+  }
+</style>

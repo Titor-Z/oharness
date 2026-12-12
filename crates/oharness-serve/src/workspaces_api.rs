@@ -181,12 +181,16 @@ pub fn remove(path: &str) -> Result<Value, String> {
     list()
 }
 
-/// 列一层目录，供新建工作区的目录浏览器用。
+/// 单层最多返回的条目数：挡住 `node_modules` 这类目录把界面与传输撑爆。
+const MAX_ENTRIES: usize = 2000;
+
+/// 列一层目录，供工作区目录浏览器用。
 ///
-/// 只出目录，不出文件；跳过点开头的隐藏目录与符号链接，避免绕圈。
-pub fn browse(query: Option<&str>) -> Result<Value, String> {
+/// 同时返回子目录与文件（文件只作展示，选择语义仍然只认目录）；
+/// 默认跳过点开头的隐藏项与符号链接，`hidden=1` 才显示。
+pub fn browse(path: Option<&str>, show_hidden: bool) -> Result<Value, String> {
     let home = os_home();
-    let requested = query.map(str::trim).filter(|value| !value.is_empty());
+    let requested = path.map(str::trim).filter(|value| !value.is_empty());
     let current = match requested {
         Some(value) => expand(value),
         None => home.clone(),
@@ -197,36 +201,82 @@ pub fn browse(query: Option<&str>) -> Result<Value, String> {
         return Err(format!("不是目录：{}", canonical.display()));
     }
     let mut dirs: Vec<Value> = Vec::new();
+    let mut files: Vec<Value> = Vec::new();
+    let mut truncated = false;
     let read = fs::read_dir(&canonical).map_err(|error| format!("目录读取失败：{error}"))?;
     for entry in read.flatten() {
+        if dirs.len() + files.len() >= MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.')
-            || entry
-                .file_type()
-                .map(|kind| kind.is_symlink())
-                .unwrap_or(true)
-        {
+        let file_type = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(_) => continue,
+        };
+        if !show_hidden && name.starts_with('.') {
             continue;
         }
-        if !path.is_dir() {
+        if file_type.is_symlink() {
             continue;
         }
-        dirs.push(json!({ "name": name, "path": path.display().to_string() }));
+        let shown = path.display().to_string();
+        if file_type.is_dir() {
+            dirs.push(json!({ "name": name, "path": shown }));
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let size = entry.metadata().ok().map(|meta| meta.len());
+        files.push(json!({ "name": name, "path": shown, "size": size }));
     }
-    dirs.sort_by(|left, right| {
-        left["name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_lowercase()
-            .cmp(&right["name"].as_str().unwrap_or_default().to_lowercase())
-    });
     Ok(json!({
         "path": canonical.display().to_string(),
         "parent": canonical.parent().map(|item| item.display().to_string()),
         "home": home.display().to_string(),
         "dirs": dirs,
+        "files": files,
+        "truncated": truncated,
     }))
+}
+
+/// 在系统资源管理器里打开一个目录。
+///
+/// 只接受已存在的目录，命令与参数分开传，不经过 shell。
+pub fn reveal(body: &[u8]) -> Result<Value, String> {
+    let request: Value =
+        serde_json::from_slice(body).map_err(|error| format!("请求解析失败：{error}"))?;
+    let raw = request
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "缺少目录路径".to_string())?;
+    let target = expand(raw.trim());
+    let canonical = fs::canonicalize(&target)
+        .map_err(|error| format!("目录不存在（{}）：{error}", target.display()))?;
+    if !canonical.is_dir() {
+        return Err(format!("不是目录：{}", canonical.display()));
+    }
+    let mut command = opener();
+    let status = command
+        .arg(&canonical)
+        .status()
+        .map_err(|error| format!("无法打开系统资源管理器：{error}"))?;
+    if !status.success() {
+        return Err(format!("系统资源管理器返回失败：{status}"));
+    }
+    Ok(json!({ "opened": canonical.display().to_string() }))
+}
+
+/// 平台对应的「打开目录」命令。
+fn opener() -> std::process::Command {
+    #[cfg(target_os = "macos")]
+    return std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    return std::process::Command::new("explorer");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return std::process::Command::new("xdg-open");
 }
 
 /// 在指定目录下建一个子目录，名字由界面给。
@@ -257,6 +307,9 @@ pub fn mkdir(body: &[u8]) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use super::browse;
     use super::dir_name;
     use super::normalized;
     use oharness_core::config::WorkspaceEntry;
@@ -290,5 +343,37 @@ mod tests {
     fn dir_name_takes_last_segment() {
         assert_eq!(dir_name("/Users/titor/harness/oharness"), "oharness");
         assert_eq!(dir_name("/"), "/");
+    }
+
+    /// 隐藏项默认不显示，`hidden=1` 才显示；隐藏规则对目录与文件一致。
+    #[test]
+    fn browse_hides_dot_entries_unless_asked() {
+        let root = std::env::temp_dir().join("oharness-browse-hidden");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(".git")).expect("建测试目录");
+        fs::create_dir_all(root.join("src")).expect("建测试目录");
+        fs::write(root.join(".env"), b"x").expect("写测试文件");
+        fs::write(root.join("main.rs"), b"fn main() {}").expect("写测试文件");
+        let path = root.display().to_string();
+        let plain = browse(Some(path.as_str()), false).expect("列目录");
+        let hidden = browse(Some(path.as_str()), true).expect("列目录");
+        let plain_names: Vec<&str> = plain["dirs"]
+            .as_array()
+            .expect("dirs")
+            .iter()
+            .filter_map(|item| item["name"].as_str())
+            .collect();
+        let hidden_names: Vec<&str> = hidden["dirs"]
+            .as_array()
+            .expect("dirs")
+            .iter()
+            .filter_map(|item| item["name"].as_str())
+            .collect();
+        assert_eq!(plain_names, vec!["src"]);
+        assert_eq!(hidden_names, vec![".git", "src"]);
+        assert_eq!(plain["files"].as_array().map(Vec::len), Some(1));
+        assert_eq!(hidden["files"].as_array().map(Vec::len), Some(2));
+        assert_eq!(hidden["truncated"], false);
+        let _ = fs::remove_dir_all(&root);
     }
 }

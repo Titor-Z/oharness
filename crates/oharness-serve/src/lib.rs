@@ -4,5 +4,6 @@ pub mod capabilities_api;
 pub mod commands_api;
 pub mod config_api;
 pub mod contract;
+pub mod files_api;
 pub mod sessions_api;
 pub mod workspaces_api;

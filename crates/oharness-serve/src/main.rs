@@ -14,6 +14,7 @@ use oharness_serve::capabilities_api;
 use oharness_serve::commands_api;
 use oharness_serve::config_api;
 use oharness_serve::contract::OharnessEvent;
+use oharness_serve::files_api;
 use oharness_serve::sessions_api;
 use oharness_serve::workspaces_api;
 
@@ -182,12 +183,36 @@ fn session_route(path: &str) -> Option<(String, String)> {
     }
 }
 
+/// 把 `%XX` 还原成字节；路径与中文查询串都由 `encodeURIComponent` 编码而来。
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = match bytes[index] == b'%' && index + 2 < bytes.len() {
+            true => std::str::from_utf8(&bytes[index + 1..index + 3]).ok(),
+            false => None,
+        };
+        match hex.and_then(|text| u8::from_str_radix(text, 16).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                index += 3;
+            }
+            None => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 /// 解析查询串里的键值。
 fn query_value(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
         match key == name {
-            true => Some(value.replace("%20", " ")),
+            true => Some(percent_decode(value)),
             false => None,
         }
     })
@@ -324,12 +349,31 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
                 None => Err("缺少工作区路径".to_string()),
             },
         ),
+        ("GET", "/api/files") => {
+            let cwd = query_value(&request.query, "cwd");
+            let query = query_value(&request.query, "q").unwrap_or_default();
+            let limit =
+                query_value(&request.query, "limit").and_then(|value| value.parse::<usize>().ok());
+            let result = match cwd {
+                Some(path) => files_api::list(&path, &query, limit),
+                None => Err("缺少字段 cwd".to_string()),
+            };
+            reply(&mut stream, &cors, result)
+        }
         ("GET", "/api/fs/list") => {
             let path = query_value(&request.query, "path");
-            reply(&mut stream, &cors, workspaces_api::browse(path.as_deref()))
+            let hidden = query_value(&request.query, "hidden").as_deref() == Some("1");
+            reply(
+                &mut stream,
+                &cors,
+                workspaces_api::browse(path.as_deref(), hidden),
+            )
         }
         ("POST", "/api/fs/mkdir") => {
             reply(&mut stream, &cors, workspaces_api::mkdir(&request.body))
+        }
+        ("POST", "/api/fs/reveal") => {
+            reply(&mut stream, &cors, workspaces_api::reveal(&request.body))
         }
         ("GET", "/api/sessions") => reply(&mut stream, &cors, list_sessions(&request.query)),
         ("POST", "/api/sessions") => reply(&mut stream, &cors, create_session(&request.body)),

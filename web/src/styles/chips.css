@@ -1,0 +1,149 @@
+/*
+ * composer chip 的马卡龙色卡（自有，非 dsh 令牌）。
+ *
+ * dsh 的 chip 只有彩色文字、没有实心底；这里按产品要求改成「情绪胶囊」。
+ * 色值不进 design-tokens.css（那一层只做 dsh 翻译），单点落在本文件。
+ * 暗色走与 dsh 相同的选择器 body[data-ds-dark-theme]；
+ * 额外提供 [data-chip-theme="light|dark"] 供 `#kitchen` 色卡台同屏对照。
+ * 规范文本：docs/spec/composer-input.md 第四节。
+ */
+
+/*
+ * 选择器重复一次属性是为了抬高特指度：色卡台在暗色页里也要能展示亮色一套，
+ * 而 `body[data-ds-dark-theme]` 会命中所有后代。
+ */
+:root,
+[data-chip-theme="light"][data-chip-theme="light"] {
+  --chip-file-bg: #e8f1fe;
+  --chip-file-fg: #2b5b9e;
+  --chip-file-border: #c7ddfb;
+  --chip-dir-bg: #e4f5ec;
+  --chip-dir-fg: #1f6b4a;
+  --chip-dir-border: #c4e7d5;
+  --chip-command-bg: #eeeafb;
+  --chip-command-fg: #4b3e8f;
+  --chip-command-border: #dcd5f5;
+  --chip-skill-bg: #fdece3;
+  --chip-skill-fg: #8a4a22;
+  --chip-skill-border: #f8d8c6;
+  --chip-mcp-bg: #fbf4da;
+  --chip-mcp-fg: #6e5a12;
+  --chip-mcp-border: #f2e5b4;
+  --chip-session-bg: #fce9ef;
+  --chip-session-fg: #8a3350;
+  --chip-session-border: #f7d3df;
+}
+
+body[data-ds-dark-theme],
+[data-chip-theme="dark"][data-chip-theme="dark"] {
+  --chip-file-bg: rgba(122, 170, 255, 0.16);
+  --chip-file-fg: #a9c8ff;
+  --chip-file-border: rgba(122, 170, 255, 0.28);
+  --chip-dir-bg: rgba(94, 201, 150, 0.16);
+  --chip-dir-fg: #96ddb6;
+  --chip-dir-border: rgba(94, 201, 150, 0.28);
+  --chip-command-bg: rgba(165, 148, 255, 0.16);
+  --chip-command-fg: #c3b7ff;
+  --chip-command-border: rgba(165, 148, 255, 0.28);
+  --chip-skill-bg: rgba(255, 164, 110, 0.16);
+  --chip-skill-fg: #ffc09a;
+  --chip-skill-border: rgba(255, 164, 110, 0.28);
+  --chip-mcp-bg: rgba(226, 196, 86, 0.16);
+  --chip-mcp-fg: #f0dc9c;
+  --chip-mcp-border: rgba(226, 196, 86, 0.28);
+  --chip-session-bg: rgba(255, 138, 171, 0.16);
+  --chip-session-fg: #ffb6c9;
+  --chip-session-border: rgba(255, 138, 171, 0.28);
+}
+
+/*
+ * 胶囊本体。几何抄 dsh `input/editor/ReferenceChip.module.css` 的 `.chip`
+ * （inline-flex、gap 3、max-width 240、user-select none），
+ * 再补上马卡龙底色与胶囊形状（高 20、圆角 999、左右 6）。
+ * 负外边距让 20px 的胶囊不把 24px 的行高顶开。
+ */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+  max-width: 240px;
+  height: 20px;
+  margin: -1px 0;
+  padding: 0 6px;
+  border: 0.5px solid var(--chip-border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-size: 12px;
+  line-height: 19px;
+  vertical-align: baseline;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* 悬停：同色系加深一档，不换色相（胶囊底色浅，直接调透明度会看不出反馈）。 */
+.chip:hover {
+  background: color-mix(in srgb, var(--chip-bg) 86%, var(--chip-fg) 14%);
+  border-color: color-mix(in srgb, var(--chip-border) 65%, var(--chip-fg) 35%);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--chip-fg);
+  outline-offset: 1px;
+}
+
+/* 图标固定 12，不参与收缩。 */
+.chip > svg {
+  flex: none;
+  align-self: center;
+}
+
+/* 标签单行省略；方向与文本一致，长路径从尾部收起。 */
+.chip > .chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-file {
+  --chip-bg: var(--chip-file-bg);
+  --chip-fg: var(--chip-file-fg);
+  --chip-border: var(--chip-file-border);
+}
+
+.chip-dir {
+  --chip-bg: var(--chip-dir-bg);
+  --chip-fg: var(--chip-dir-fg);
+  --chip-border: var(--chip-dir-border);
+}
+
+.chip-command {
+  --chip-bg: var(--chip-command-bg);
+  --chip-fg: var(--chip-command-fg);
+  --chip-border: var(--chip-command-border);
+}
+
+.chip-skill {
+  --chip-bg: var(--chip-skill-bg);
+  --chip-fg: var(--chip-skill-fg);
+  --chip-border: var(--chip-skill-border);
+}
+
+.chip-mcp {
+  --chip-bg: var(--chip-mcp-bg);
+  --chip-fg: var(--chip-mcp-fg);
+  --chip-border: var(--chip-mcp-border);
+}
+
+.chip-session {
+  --chip-bg: var(--chip-session-bg);
+  --chip-fg: var(--chip-session-fg);
+  --chip-border: var(--chip-session-border);
+}
+
+/* 失效态：路径已不存在（dsh chip-node 的 invalid 同义）。 */
+.chip-invalid {
+  text-decoration: line-through;
+  opacity: 0.7;
+}

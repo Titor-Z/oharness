@@ -17,6 +17,11 @@
   import TurnRail from "@/lib/blocks/TurnRail.svelte";
   import { formatMessageClock } from "@/lib/conversation/clock";
   import { formatTokens } from "@/lib/conversation/tokens";
+  import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { references } from "@/lib/conversation/references.svelte.ts";
+  import { commands } from "@/lib/conversation/commands.svelte.ts";
+  import { parseMentions } from "@/lib/composer/mentions";
+  import ChipNode from "@/lib/composer/ChipNode.svelte";
 
   /**
    * 转录区：滚动容器 + 消息列 + 错误行。
@@ -53,6 +58,28 @@
 
   /** 当前展示策略。 */
   const policy = $derived(policyFor(settings.transcript));
+
+  /** 当前会话的工作目录，供引用 chip 的确认判断。 */
+  const cwd = $derived(
+    (sessions.pending ??
+      sessions.active.find((row) => row.id === sessions.currentId) ??
+      sessions.archived.find((row) => row.id === sessions.currentId))?.workspacePath ?? null,
+  );
+
+  /** 当前技能名，供气泡里认技能 chip。 */
+  const skillNames = $derived(commands.skills.filter((row) => !row.disabled).map((row) => row.name));
+
+  /**
+   * 把一条用户消息切成片段；只有本页选过的引用与已知技能会变成 chip。
+   * @param text 消息原文。
+   */
+  function segmentsOf(text: string): ReturnType<typeof parseMentions> {
+    return parseMentions(text, {
+      cwd,
+      isConfirmed: (base, path) => references.isConfirmed(base, path),
+      skillNames,
+    });
+  }
 
   /**
    * 默认展开态：跑着的一轮恒展开；策略不折叠时也展开；「下次有新消息时」把最后一轮留开。
@@ -244,7 +271,11 @@
       {@const open = running || (manual[index] ?? defaultOpen(foldable, deferred))}
       {#if turn.user !== null}
         <div class="user-row" data-turn={index}>
-          <div class="bubble">{turn.user.text}</div>
+          <div class="bubble">
+            {#each segmentsOf(turn.user.text) as segment}
+              {#if segment.type === "text"}{segment.value}{:else}<ChipNode chip={segment.chip} />{/if}
+            {/each}
+          </div>
           <MessageActions text={turn.user.text} time={turn.user.time} clock="start" />
         </div>
       {/if}
