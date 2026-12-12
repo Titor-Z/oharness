@@ -378,3 +378,4 @@
 - 差异二（数据来源）：dsh 的环读 `contextPressure` 投影（提供方样本 + 表面增量重估），三段构成读启发式 `contextBreakdown`。我们没有投影层，环的总量取最后一条助手消息的 `usage.input`（提示词总数，含缓存命中），构成取该步日志里的 `composition` 五段字符，按 `ledger::attribute` 同一套规则分摊成 system / tools / messages（history + tool_outputs + user）。
 - 迁移口径：`composition` 是本次新加的日志字段，旧会话没有。旧会话仍显示环与百分比（总量可从 `usage.input` 得到），但点开面板只有标题与整条进度条，不列三段，避免出现三条 0。dsh 同样在 `breakdown === undefined` 时省略行。
 - 校验：`oh-1797014201018-5e3a`（8 轮 171 步、无 `timing`）第一片现为按钮，点开 `会话统计　8 轮 171 步`，`aria-expanded=true`，点外部收起；同会话环读 `12%`，面板 `上下文已用 12%　~118K / 1M`。`svelte-check` 0/0、`vite build` 通过。
+- 补齐（同一议题续）：卡片要显示 dsh 那四行（`模型用时` / `工具调用用时` / `首 token 平均（TTFT）` / `输出速度（TPS）`）。旧日志没有 `timing`，故在 `sessions_api::history` 里按日志顺序回填——该步的 `start` 取上一条消息的时刻（用户消息或上一次工具结果的时刻），`completed` 取助手消息时刻，`firstToken` 留空；工具调用的 `callTime` 缺失时取承载该调用的助手消息时刻（`resultTime` 本就是工具结果条目的时刻）。因此旧会话能给出模型用时与工具用时，TTFT 与 TPS 仍然缺席——首 token 时刻当时没有落库，不拿总耗时倒推冒充。新轮次（`timing` 已入库）四行齐全。

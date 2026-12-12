@@ -13,7 +13,7 @@ use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, policy_fro
 use oharness_core::capabilities::presets;
 use oharness_core::config::Config;
 use oharness_core::config::Policy as PolicyChoice;
-use oharness_core::event::{ContentBlock, Message, SessionEntry, SessionLog};
+use oharness_core::event::{ContentBlock, Message, SessionEntry, SessionLog, StepTiming};
 use oharness_core::llm::ProviderConfig;
 use oharness_core::model::{self, Binding, ModelBinding};
 use oharness_core::policy::Policy;
@@ -857,6 +857,8 @@ fn session_cwd(entries: &[SessionEntry], root: &Path) -> Option<PathBuf> {
 fn history(entries: &[SessionEntry]) -> Value {
     let results = tool_results(entries);
     let mut messages = Vec::new();
+    // 上一条消息的时刻；旧日志没有 `timing` 时用它当作该步的发起时刻。
+    let mut previous = 0u64;
     for entry in entries {
         let SessionEntry::Message { timestamp, message } = entry else {
             continue;
@@ -879,19 +881,24 @@ fn history(entries: &[SessionEntry]) -> Value {
                 "text": collect_text(content),
                 "time": time,
                 "thinking": collect_thinking(content),
-                "toolCalls": tool_calls_of(content, &results),
+                "toolCalls": tool_calls_of(content, &results, time),
                 "usage": {
                     "input": usage.input + usage.cache_read,
                     "cached": usage.cache_read,
                     "output": usage.output,
                 },
-                "timing": timing,
+                "timing": timing.clone().unwrap_or_else(|| StepTiming {
+                    start: if previous == 0 || previous > time { time } else { previous },
+                    completed: time,
+                    first_token: None,
+                }),
                 "context": composition.map(|chars| {
                     ContextUsage::split(usage.input + usage.cache_read, chars)
                 }),
             })),
             Message::ToolResult { .. } => {}
         }
+        previous = time;
     }
     Value::Array(messages)
 }
@@ -931,6 +938,7 @@ fn tool_results(entries: &[SessionEntry]) -> HashMap<String, (String, bool, Opti
 fn tool_calls_of(
     content: &[ContentBlock],
     results: &HashMap<String, (String, bool, Option<u64>, u64)>,
+    dispatched_at: u64,
 ) -> Vec<Value> {
     content
         .iter()
@@ -946,6 +954,8 @@ fn tool_calls_of(
                         (text.clone(), *error, *call_time, Some(*result_time))
                     })
                     .unwrap_or_default();
+                // 旧日志没有落分派时刻，用承载这次调用的助手消息时刻代替。
+                let call_time = call_time.or(Some(dispatched_at));
                 Some(json!({
                     "id": id,
                     "name": name,

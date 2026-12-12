@@ -117,3 +117,4 @@ dsh 现场截图；在此之前以仓库 CSS 为准。
 | composer 下方统计条 | `ui-chat/StatsPills.tsx` + `StatsPills.module.css`，两片读数（活动 / 用量）+ 上下文环，`·` 两侧 6px，`gap 12`，行高 20 + 内边距 1 | 同结构同文案；差异见下两行 | 文案与几何照搬，未改数值 | TL20261213T013524 |
 | 统计条「轮次/步数」片的可点性 | dsh 在没有任何计时读数时退成纯文字（`PlainPill`），点击无反应 | 常驻按钮；点开固定给出标题行 `会话统计` + `{轮} 轮 {步} 步`，明细四行按数据有无渲染，无明细时不画分隔线与空列表 | 用户明确要求点击必须能开卡片；dsh 的退化路径会让旧会话完全失去入口 | TL20261213T013524 |
 | 上下文环的数据 | `ContextMeter.tsx` 读 `contextPressure`（提供方样本 + 表面增量重估），三段读启发式 `contextBreakdown` | 总量取最后一条助手消息的 `usage.input`（提示词总数），三段取该步日志 `composition` 按 `ledger::attribute` 分摊；旧日志没有 `composition` 时只画整条、不列三段 | 无投影层，日志即真相；`composition` 为新加字段，旧会话无此数据 | TL20261213T013524 |
+| 统计卡片明细的数据 | `session-stats` 投影由 `turn/start`、`firstToken`、`tool/call` 等事件折叠 | 新日志直接读 `timing` / `callTime` / `composition`；旧日志在 `history()` 里按条目时刻回填 `start`（上一条消息时刻）与 `completed`，`firstToken` 留空 | 旧日志没有首 token 时刻，TTFT / TPS 两行只能缺席，不倒推；新轮次四行齐全 | TL20261213T013524 |
