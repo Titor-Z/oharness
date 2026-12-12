@@ -9,6 +9,7 @@
 @import "./styles/dsh/shiki.css";
 @import "./styles/theme.css";
 @import "./styles/design-tokens.css";
+@import "./styles/chips.css";
 
 /*
  * 浮层玻璃材质：菜单与下拉共用的单一来源，只在这里定义一次。
@@ -29,6 +30,26 @@
   --glass-sheen: rgba(255, 255, 255, 0.9);
   --glass-sheen-low: rgba(255, 255, 255, 0.3);
   --glass-blur: blur(16px) saturate(150%) brightness(1.04);
+  /* 弹窗玻璃：遮罩比 dsh 的 0.24 更淡，靠模糊压住背景；面板分「垫底 / 叠层」两级。 */
+  --modal-mask: rgba(12, 14, 18, 0.16);
+  --modal-mask-blur: blur(10px) saturate(125%);
+  --modal-surface: rgba(255, 255, 255, 0.74);
+  --modal-surface-stack: rgba(255, 255, 255, 0.6);
+  --modal-border: rgba(255, 255, 255, 0.6);
+  --modal-sheen: rgba(255, 255, 255, 0.9);
+  --modal-blur: blur(40px) saturate(150%);
+  /*
+   * 按钮：主按钮用系统品牌蓝（不是 dsh 的「暗色下变白」那套），
+   * 次按钮靠 0.5px 发丝描边成型，不靠阴影堆新拟物。
+   */
+  --btn-primary-fill: rgb(65, 118, 230);
+  --btn-primary-hover: rgb(48, 100, 212);
+  --btn-primary-fg: #ffffff;
+  --btn-outline-border: rgba(0, 0, 0, 0.2);
+  --btn-outline-border-hover: rgba(0, 0, 0, 0.32);
+  --field-border: rgba(0, 0, 0, 0.16);
+  --field-border-focus: rgb(65, 118, 230);
+  --btn-ghost-fill: rgba(0, 0, 0, 0.04);
 }
 
 body[data-ds-dark-theme] {
@@ -37,6 +58,21 @@ body[data-ds-dark-theme] {
   --glass-sheen: rgba(255, 255, 255, 0.22);
   --glass-sheen-low: rgba(255, 255, 255, 0.06);
   --glass-blur: blur(16px) saturate(140%);
+  --modal-mask: rgba(0, 0, 0, 0.34);
+  --modal-mask-blur: blur(10px) saturate(120%);
+  --modal-surface: rgba(28, 29, 34, 0.66);
+  --modal-surface-stack: rgba(28, 29, 34, 0.52);
+  --modal-border: rgba(255, 255, 255, 0.16);
+  --modal-sheen: rgba(255, 255, 255, 0.18);
+  --modal-blur: blur(40px) saturate(140%);
+  --btn-primary-fill: rgb(86, 134, 254);
+  --btn-primary-hover: rgb(112, 154, 255);
+  --btn-primary-fg: #ffffff;
+  --btn-outline-border: rgba(255, 255, 255, 0.28);
+  --btn-outline-border-hover: rgba(255, 255, 255, 0.42);
+  --field-border: rgba(255, 255, 255, 0.2);
+  --field-border-focus: rgb(112, 154, 255);
+  --btn-ghost-fill: rgba(255, 255, 255, 0.06);
 }
 
 /* 玻璃面：所有菜单/下拉共用，组件里只保留定位与圆角。 */

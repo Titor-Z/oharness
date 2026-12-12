@@ -1,6 +1,6 @@
 import { WorkspacesClient, type WorkspaceEntry } from "@/lib/api/workspacesClient";
 import { sessions } from "@/lib/conversation/sessions.svelte.ts";
-import { settings } from "@/lib/settings/settings.svelte.ts";
+import { saveSettings, settings } from "@/lib/settings/settings.svelte.ts";
 import type { SessionMeta } from "@/lib/api/sessionsClient";
 
 /** 左栏的一组：一个登记的工作区，或「未分组」。 */
@@ -41,13 +41,13 @@ class WorkspacesStore {
 
   private readonly client = new WorkspacesClient();
 
-  /** 读登记表；成功时顺带校正当前工作区。 */
+  /** 读登记表；成功时顺带校正当前工作区（这是启动路径，要应用设置里的默认工作区）。 */
   public async load(): Promise<void> {
     this.loading = true;
     try {
       this.items = await this.client.list();
       this.error = null;
-      this.settle();
+      this.settle(true);
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -62,6 +62,8 @@ class WorkspacesStore {
   public switchTo(path: string): void {
     this.current = path;
     settings.currentWorkspace = path;
+    // 立刻落盘：否则刷新页面时读到的还是上一次的值。
+    saveSettings();
   }
 
   /**
@@ -212,9 +214,18 @@ class WorkspacesStore {
     return sessions.pending === null ? [] : [sessions.pending];
   }
 
-  /** 让当前工作区落在登记表里；不在则回退到第一条，表空时清空。 */
-  private settle(): void {
+  /**
+   * 让当前工作区落在登记表里。
+   * 启动时优先用设置里的默认工作区；其余时机沿用上次的，再退到第一条，表空时清空。
+   * @param useDefault 是否应用设置里的默认工作区；只有首次读取登记表时为真。
+   */
+  private settle(useDefault = false): void {
     const paths = this.items.map((entry) => entry.path);
+    const saved = settings.defaultWorkspace;
+    if (useDefault && saved !== "" && paths.includes(saved)) {
+      this.switchTo(saved);
+      return;
+    }
     if (this.current !== "" && paths.includes(this.current)) return;
     this.switchTo(paths[0] ?? "");
   }

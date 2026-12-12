@@ -3,11 +3,14 @@
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { presets } from "@/lib/settings/presets.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
   import { onMount } from "svelte";
   import FishLogo from "@/lib/ui/icons/FishLogo.svelte";
   import ComposerCard from "@/lib/blocks/ComposerCard.svelte";
   import Hud from "@/lib/blocks/Hud.svelte";
   import Transcript from "@/lib/blocks/Transcript.svelte";
+  import WorkspaceMenu from "@/lib/blocks/WorkspaceMenu.svelte";
+  import DirectoryDialog from "@/lib/ui/modal/DirectoryDialog.svelte";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
 
   /**
@@ -22,7 +25,60 @@
 
   onMount(() => {
     void presets.load();
+    void workspaces.load();
   });
+
+  /** 工区下拉与目录浏览器是否展开。 */
+  let workspaceOpen = $state(false);
+  let pickerOpen = $state(false);
+
+  /** 当前会话摘要；新建但未发消息的会话在 `pending` 里。 */
+  const currentRow = $derived(
+    sessions.pending ??
+      sessions.active.find((item) => item.id === sessions.currentId) ??
+      sessions.archived.find((item) => item.id === sessions.currentId) ??
+      null,
+  );
+
+  /** 芯片显示的工作区：会话自己的优先（空会话也代表实际落点），否则新会话默认落点。 */
+  const workspacePath = $derived(currentRow?.workspacePath ?? workspaces.current);
+
+  /** 路径末段；工区未登记或少见路径时当显示名。 */
+  function leafName(path: string): string {
+    return path.split("/").filter((part) => part !== "").at(-1) ?? path;
+  }
+
+  /** 芯片文案：「默认工作区」或登记表里的工区名。 */
+  const workspaceLabel = $derived(
+    workspacePath === ""
+      ? "默认工作区"
+      : (workspaces.items.find((item) => item.path === workspacePath)?.name ??
+        leafName(workspacePath)),
+  );
+
+  /**
+   * 选一个工作区：切默认落点；空会话另建一个到该工区（`create` 会丢掉旧 pending）。
+   * @param path 工作区路径；空串交给服务端默认目录。
+   */
+  async function chooseWorkspace(path: string): Promise<void> {
+    workspaceOpen = false;
+    workspaces.switchTo(path);
+    // 有历史的会话不迁移（服务端不支持改 cwd）；空会话才重建到目标工区。
+    if (conversation.messages.length > 0) return;
+    if (sessions.pending === null && sessions.currentId !== null) return;
+    await sessions.create(path === "" ? undefined : path);
+  }
+
+  /**
+   * 登记新目录为工作区，并换过去。
+   * @param path 绝对路径。
+   * @param name 缺省显示名。
+   */
+  async function addWorkspace(path: string, name: string): Promise<void> {
+    pickerOpen = false;
+    await workspaces.add(path, name);
+    await chooseWorkspace(path);
+  }
 
   /** 当前会话的预设 id；没有会话时用「新任务默认」。 */
   const presetId = $derived.by(() => {
@@ -129,14 +185,30 @@
         </div>
 
         <div class="flex min-w-0 items-center gap-1 pl-2">
-          <button
-            type="button"
-            class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
-          >
-            <Icon glyph="folder-open-outline" size={16} />
-            默认工作区
-            <Icon glyph="chevron-down-outline" size={12} />
-          </button>
+          <span class="relative flex min-w-0" data-workspace-anchor>
+            <button
+              type="button"
+              class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
+              aria-haspopup="listbox"
+              aria-expanded={workspaceOpen}
+              onclick={() => (workspaceOpen = !workspaceOpen)}
+            >
+              <Icon glyph="folder-open-outline" size={16} />
+              <span class="max-w-[220px] truncate">{workspaceLabel}</span>
+              <Icon glyph="chevron-down-outline" size={12} />
+            </button>
+            {#if workspaceOpen}
+              <WorkspaceMenu
+                current={workspacePath}
+                onPick={chooseWorkspace}
+                onCreate={() => {
+                  workspaceOpen = false;
+                  pickerOpen = true;
+                }}
+                onClose={() => (workspaceOpen = false)}
+              />
+            {/if}
+          </span>
           <button
             type="button"
             class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
@@ -173,6 +245,10 @@
     </div>
   {/if}
 </div>
+
+{#if pickerOpen}
+  <DirectoryDialog onCancel={() => (pickerOpen = false)} onPick={addWorkspace} />
+{/if}
 
 <style>
   /* 悬浮输入区：绝对定位贴住内容区底部。本身不涂底色，正文从卡片背后穿过。 */

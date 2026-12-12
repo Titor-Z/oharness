@@ -7,6 +7,7 @@
   import AgentPresetSection from "./AgentPresetSection.svelte";
   import CapabilitiesSection from "./CapabilitiesSection.svelte";
   import { settings } from "./settings.svelte.ts";
+  import { isTopModal, popModal, pushModal } from "@/lib/ui/modal/modalStack.ts";
 
   /**
    * 设置模态。几何取自 dsh 的 SettingsRoot.module.css（面板、网格、标题行、导航格），
@@ -38,11 +39,16 @@
 
   $effect(() => {
     panel?.focus();
+    // 登记到弹窗栈：子弹窗（如目录浏览器）打开时，Esc 只关最上层。
+    const token = pushModal();
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && isTopModal(token)) onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      popModal(token);
+    };
   });
 </script>
 
@@ -101,9 +107,11 @@
 </div>
 
 <style>
+  /* 遮罩与面板同 Modal 一套：微透玻璃遮罩 + 弹窗玻璃，全站材质统一。 */
   .mask {
-    background: var(--dsw-alias-bg-mask-1);
-    backdrop-filter: var(--dsw-mask-blur);
+    background: var(--modal-mask);
+    -webkit-backdrop-filter: var(--modal-mask-blur);
+    backdrop-filter: var(--modal-mask-blur);
     cursor: default;
   }
 
@@ -120,10 +128,14 @@
     max-width: calc(100vw - 48px);
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
-    /* 对话框保持不透明，理由同 Modal：下面压的是黑色遮罩，半透明会发灰。 */
-    border: 0.5px solid var(--dsw-alias-border-l1);
-    background: var(--dsw-alias-bg-layer-2);
-    box-shadow: var(--dsw-elevation-prominent);
+    /* 垫底层用更实的一档玻璃；叠在它上面的弹窗用 `--modal-surface-stack`（见 Modal）。 */
+    border: 0.5px solid var(--modal-border);
+    background: var(--modal-surface);
+    -webkit-backdrop-filter: var(--modal-blur);
+    backdrop-filter: var(--modal-blur);
+    box-shadow:
+      var(--dsw-elevation-prominent),
+      inset 0 0.5px 0 var(--modal-sheen);
   }
 
   .panel:focus {

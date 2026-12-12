@@ -1,15 +1,42 @@
-/* 例外样式：outline 变体的内描边。
-   Tailwind 无法表达「0.5px 透明边框 + inset 发丝描边」这套组合
-   （来源：ui-primitives/Button.module.css 的 .outline 规则），故按原样式落在此处。 */
-.btn-outline {
-  border: 0.5px solid transparent;
+/* 按钮的三种非文字变体。
+   与 dsh 的差别（按产品要求）：
+   1. 主按钮用自有品牌蓝令牌，不再沿用 `button-primary-fill`
+      （那一支在暗色主题下是接近白的 neutral-bluish-50，白底白字）；
+   2. 次按钮（outline）是传统按钮：四边各 1px 实描边，不用 inset 阴影假装边框；
+   3. 全部变体一律无投影，不做新拟物。 */
+
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--btn-primary-fill);
+  color: var(--btn-primary-fg);
+}
+
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled) {
+    background: var(--btn-primary-hover);
+  }
+}
+
+.btn-ghost {
+  border: 1px solid transparent;
   background: transparent;
-  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px)
-    var(--dsh-button-outline-color, var(--dsw-alias-border-l3));
+}
+
+@media (hover: hover) {
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--btn-ghost-fill);
+  }
+}
+
+/* 传统按钮：上下左右都有边框，悬停只换底色与描边深浅。 */
+.btn-outline {
+  border: 1px solid var(--btn-outline-border);
+  background: transparent;
 }
 
 @media (hover: hover) {
   .btn-outline:hover:not(:disabled) {
-    background: var(--dsw-alias-interactive-bg-hover);
+    border-color: var(--btn-outline-border-hover);
+    background: var(--btn-ghost-fill);
   }
 }

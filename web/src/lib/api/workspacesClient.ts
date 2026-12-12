@@ -18,8 +18,12 @@ export interface BrowseResult {
   parent: string | null;
   /** 主目录绝对路径，供「回到主目录」用。 */
   home: string;
-  /** 子目录，已按名称排序。 */
+  /** 子目录。 */
   dirs: { name: string; path: string }[];
+  /** 文件；只作展示，选择语义仍只认目录。 */
+  files: { name: string; path: string; size: number | null }[];
+  /** 条目超过单层上限时后端会截断。 */
+  truncated: boolean;
 }
 
 /** 工作区接口客户端。 */
@@ -69,10 +73,25 @@ export class WorkspacesClient {
   /**
    * 列一层目录。
    * @param path 目录路径；省略时从主目录开始。
+   * @param options 附加开关。
    */
-  public async browse(path?: string): Promise<BrowseResult> {
-    const suffix = path === undefined ? "" : `?path=${encodeURIComponent(path)}`;
-    return request<BrowseResult>("GET", `/api/fs/list${suffix}`);
+  public async browse(
+    path?: string,
+    options: { hidden?: boolean } = {},
+  ): Promise<BrowseResult> {
+    const query = [
+      ...(path === undefined ? [] : [`path=${encodeURIComponent(path)}`]),
+      ...(options.hidden === true ? ["hidden=1"] : []),
+    ].join("&");
+    return request<BrowseResult>("GET", `/api/fs/list${query === "" ? "" : `?${query}`}`);
+  }
+
+  /**
+   * 在系统资源管理器里打开一个目录。
+   * @param path 目录路径。
+   */
+  public async reveal(path: string): Promise<{ opened: string }> {
+    return request<{ opened: string }>("POST", "/api/fs/reveal", { path });
   }
 
   /**

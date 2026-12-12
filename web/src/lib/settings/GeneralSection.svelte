@@ -5,6 +5,8 @@
   import { onMount } from "svelte";
   import { applySettings, settings, type ThemePreference } from "./settings.svelte.ts";
   import { models } from "./models.svelte.ts";
+  import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
+  import DirectoryDialog from "@/lib/ui/modal/DirectoryDialog.svelte";
   import { effortLabel } from "@/lib/conversation/presentation";
   import {
     COLLAPSE_TIMINGS,
@@ -42,7 +44,64 @@
 
   onMount(() => {
     void models.load();
+    void workspaces.load();
   });
+
+  /** 下拉里的「新建工作区…」哨兵值，不写进偏好。 */
+  const NEW_WORKSPACE = "__new__";
+
+  /** 目录浏览器是否打开。 */
+  let pickerOpen = $state(false);
+
+  /**
+   * 路径末段，用作「已移除」项的显示名。
+   * @param path 绝对路径。
+   */
+  function leafName(path: string): string {
+    const parts = path.split("/").filter((item) => item !== "");
+    return parts.at(-1) ?? path;
+  }
+
+  /** 默认工作区下拉项：不指定 + 已登记的工作区 + 新建入口。 */
+  const WORKSPACE_OPTIONS = $derived.by(() => {
+    const saved = settings.defaultWorkspace;
+    const rows = [
+      { id: "", label: "不指定（沿用上次）" },
+      ...workspaces.items.map((item) => ({ id: item.path, label: item.name })),
+    ];
+    // 已保存的工区被移除后不留空值，标出来让用户重选。
+    if (saved !== "" && !workspaces.items.some((item) => item.path === saved)) {
+      rows.push({ id: saved, label: `${leafName(saved)}（已移除）` });
+    }
+    rows.push({ id: NEW_WORKSPACE, label: "新建工作区…" });
+    return rows;
+  });
+
+  /**
+   * 选默认工作区：新建入口开目录浏览器，其余写偏好并立刻切过去。
+   * @param id 工作区路径、空串（不指定）或 `NEW_WORKSPACE`。
+   */
+  function chooseDefaultWorkspace(id: string): void {
+    if (id === NEW_WORKSPACE) {
+      pickerOpen = true;
+      return;
+    }
+    settings.defaultWorkspace = id;
+    applySettings();
+    if (id !== "") workspaces.switchTo(id);
+  }
+
+  /**
+   * 新建目录后登记为工作区，并写成默认。
+   * @param path 绝对路径。
+   * @param name 缺省显示名。
+   */
+  async function addDefaultWorkspace(path: string, name: string): Promise<void> {
+    pickerOpen = false;
+    await workspaces.add(path, name);
+    settings.defaultWorkspace = path;
+    applySettings();
+  }
 
   /** 新会话默认模型的思考档列表；不支持思考时为空。 */
   const EFFORTS = $derived(
@@ -187,6 +246,19 @@
     />
   </div>
 
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">默认工作区</div>
+      <div class="row-desc">进入应用时自动切换到的工作区；不指定则沿用上次使用的工作区</div>
+    </div>
+    <Select
+      label="默认工作区"
+      value={settings.defaultWorkspace}
+      options={WORKSPACE_OPTIONS}
+      onchange={chooseDefaultWorkspace}
+    />
+  </div>
+
   {#if EFFORTS.length > 0}
     <div class="row">
       <div class="row-text">
@@ -262,6 +334,10 @@
     />
   </div>
 </div>
+
+{#if pickerOpen}
+  <DirectoryDialog onCancel={() => (pickerOpen = false)} onPick={addDefaultWorkspace} />
+{/if}
 
 <style>
   .section {

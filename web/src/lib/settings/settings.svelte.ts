@@ -67,6 +67,8 @@ export const settings = $state({
   sessionRows: 15,
   /** 当前工作区路径；新建会话落在它里面。 */
   currentWorkspace: "",
+  /** 启动时的默认工作区路径；空串表示沿用上次使用的工作区。 */
+  defaultWorkspace: "",
   /** 左栏工作区分组是否展开。 */
   workspaceOpen: true,
 });

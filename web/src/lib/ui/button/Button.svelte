@@ -47,8 +47,9 @@
   /** 变体类：只表达底色、字色与 hover / active。 */
   const variantClass = $derived(
     {
-      primary: "bg-button-primary-fill text-label-primary-foreground hover:bg-button-primary-hover",
-      ghost: "bg-transparent hover:bg-interactive-bg-hover active:bg-interactive-bg-active",
+      // 主按钮用自有品牌色令牌：dsh 的 button-primary-fill 在暗色下是接近白色，对比与语义都不对。
+      primary: "btn-primary",
+      ghost: "btn-ghost",
       outline: "btn-outline",
       toolbar: "bg-button-tool-bar-fill hover:bg-button-tool-bar-hover",
     }[variant],
@@ -58,7 +59,7 @@
 <button
   type="button"
   class={[
-    "inline-flex cursor-pointer items-center justify-center gap-1 border-0 font-sans text-label-primary",
+    "inline-flex cursor-pointer items-center justify-center gap-1 font-sans text-label-primary",
     sizeClass,
     variantClass,
     "disabled:cursor-not-allowed disabled:opacity-40",

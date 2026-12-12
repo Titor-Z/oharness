@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Icon from "@/lib/ui/icons/Icon.svelte";
+  import { isBottomModal, isTopModal, popModal, pushModal } from "./modalStack.ts";
 
   /**
    * 模态层：满视口遮罩 + 居中面板。
@@ -37,13 +38,21 @@
 
   let panel: HTMLDivElement | undefined = $state();
 
+  /** 本层是否垫底：垫底的一层更实、叠上去的一层更透，避免两层玻璃糊成一片。 */
+  let bottom = $state(false);
+
   $effect(() => {
     panel?.focus();
+    const token = pushModal();
+    bottom = isBottomModal(token);
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && isTopModal(token)) onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      popModal(token);
+    };
   });
 </script>
 
@@ -52,7 +61,8 @@
 
   <div
     bind:this={panel}
-    class="panel"
+    class="panel glass-panel"
+    class:bottom
     role="dialog"
     aria-modal="true"
     aria-labelledby={labelledBy}
@@ -74,9 +84,14 @@
 </div>
 
 <style>
+  /*
+   * 遮罩改成「微微透明的玻璃」：底色比 dsh 的 0.24 更淡，靠模糊把背后的界面压下去，
+   * 这样面板再用半透明玻璃时，透上来的是被柔化的色块而不是刺眼的正文。
+   */
   .mask {
-    background: var(--dsw-alias-bg-mask-1);
-    backdrop-filter: var(--dsw-mask-blur);
+    background: var(--modal-mask);
+    -webkit-backdrop-filter: var(--modal-mask-blur);
+    backdrop-filter: var(--modal-mask-blur);
     cursor: default;
   }
 
@@ -88,14 +103,21 @@
     overflow: hidden;
     border-radius: var(--dsw-radius-panel);
     /*
-     * 对话框不能用半透明底：它下面是一层 `rgba(0,0,0,0.24)` 遮罩，不是页面白底。
-     * 白色 0.68 混上被遮罩压暗的背景会算出 rgb(233,234,234) 的灰，`backdrop-filter`
-     * 还会把遮罩的黑一起模糊成雾。所以对话框保持不透明（同 dsh 的 bg-layer-2），
-     * 玻璃质感只留给浮在内容上的小卡片（菜单、下拉）。
+     * 弹窗统一用玻璃：垫底那层不透明度更高（0.74 / 0.66），叠上去的那层更低
+     * （0.60 / 0.52），靠边界与亮度差区分层级；文字仍然压在实色占比过半的底上，
+     * 对比度不会被背后的正文拖垮。
      */
-    border: 0.5px solid var(--dsw-alias-border-l1);
-    background: var(--dsw-alias-bg-layer-2);
-    box-shadow: var(--dsw-elevation-prominent);
+    border: 0.5px solid var(--modal-border);
+    background: var(--modal-surface-stack);
+    -webkit-backdrop-filter: var(--modal-blur);
+    backdrop-filter: var(--modal-blur);
+    box-shadow:
+      var(--dsw-elevation-prominent),
+      inset 0 0.5px 0 var(--modal-sheen);
+  }
+
+  .panel.bottom {
+    background: var(--modal-surface);
   }
 
   .panel:focus {
