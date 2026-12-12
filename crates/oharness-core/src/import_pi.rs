@@ -73,7 +73,7 @@ fn pi_levels(
 
 /// `null` 表示该档不支持，需要丢弃。
 fn wr_is_absent(wire: &Option<String>) -> bool {
-    matches!(wire, None)
+    wire.is_none()
 }
 
 /// pi 没给默认档：优先 `low`，否则第一个非 `none` 档。

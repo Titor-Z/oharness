@@ -195,7 +195,7 @@ impl Sessions {
             Some(name) => {
                 PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?
             }
-            None => config.agent.policy.clone(),
+            None => config.agent.policy,
         };
         let cwd = match cwd {
             Some(value) if !value.trim().is_empty() => PathBuf::from(value),
@@ -238,14 +238,8 @@ impl Sessions {
 
         let session_dir = sessions::prepare(&self.root, &cwd)?;
         let preset = self.preset_setup(preset, &cwd)?;
-        let agent_config = self.agent_config(
-            &config,
-            &binding,
-            choice.clone(),
-            &preset,
-            &cwd,
-            &session_dir,
-        )?;
+        let agent_config =
+            self.agent_config(&config, &binding, choice, &preset, &cwd, &session_dir)?;
         let agent = Agent::create(agent_config)?;
         // 会话级策略落进日志：重开、回放、换界面都读得到（同值也要记一条，否则回读为空）。
         let path = agent.log_path().to_path_buf();
@@ -611,7 +605,7 @@ impl Sessions {
             self.root
                 .join(if key.is_empty() { "default" } else { &key })
         });
-        let choice = policy_from(&entries).unwrap_or_else(|| config.agent.policy.clone());
+        let choice = policy_from(&entries).unwrap_or(config.agent.policy);
         let preset = match preset_from(&entries) {
             Some((id, tools, section, mcp_tools)) => PresetSetup {
                 id,
@@ -992,7 +986,7 @@ fn history(entries: &[SessionEntry]) -> Value {
                     "cached": usage.cache_read,
                     "output": usage.output,
                 },
-                "timing": timing.clone().unwrap_or_else(|| StepTiming {
+                "timing": timing.clone().unwrap_or(StepTiming {
                     start: if previous == 0 || previous > time { time } else { previous },
                     completed: time,
                     first_token: None,

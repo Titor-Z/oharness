@@ -90,7 +90,7 @@ pub fn run(port_override: Option<u16>) -> Result<(), String> {
 /// 绑定是毫秒级的，桌面壳可以在建窗前同步调用，把端口交给前端；
 /// 绑定后把监听器交给 [`serve`] 在后台线程里跑。
 pub fn bind_in_range(start: u16, span: u16) -> Result<(TcpListener, u16), String> {
-    let span = span.max(1).min(SPAN_LIMIT);
+    let span = span.clamp(1, SPAN_LIMIT);
     let mut last_error = String::from("没有可用端口");
     for offset in 0..span {
         let port = start.saturating_add(offset);
