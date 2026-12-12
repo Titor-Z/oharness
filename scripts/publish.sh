@@ -35,4 +35,4 @@ fi
 git tag -a "$TAG" -m "oharness ${TAG#v}"
 git push origin "$TAG"
 
-echo "已推送标签 $TAG，流水线：https://github.com/$OWNER/$REPO_NAME/actions"
+echo "已推送标签 ${TAG}，流水线：https://github.com/$OWNER/$REPO_NAME/actions"
