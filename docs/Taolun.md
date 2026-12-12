@@ -401,3 +401,92 @@
 - 交互：拖拽用原生 HTML5 drag 事件，行 `draggable` 仅在手动模式打开；拖起行半透明，落点用 2px 品牌色短线标出插入在上/下半。行菜单、改名态不参与拖拽。
 - 校验：`cargo test --workspace` 全绿（core 新增 `reorder_survives_rebuild`，共 151）、`cargo fmt --check` 通过、`svelte-check` 0/0；按新规则本轮不跑 `vite build`，构建留待发版。
 - 续（工作区排序与侧栏禁选）：工作区分组同样支持拖动排序，登记顺序即左栏顺序，故 `workspaces_api::normalized` 不再按路径排序（去重保留首次出现的位置，后到的名字覆盖），新增 `POST /api/workspaces/order`（`{"paths": [...]}`，未列到的登记项按原相对顺序附在后）。树模式顺序由目录层级决定，不参与拖动；单列表模式无分组头。侧栏列表区整体 `user-select: none`（输入框单独放开），否则「未分组」与「展开其余」等非行元素仍能被框选，干扰拖拽。`cargo test --workspace` 全绿、`cargo fmt --check` 通过、`svelte-check` 0/0；已重启 debug 版 serve 验证接口返回。
+
+### 议题三十六：composer 输入面的 chip 与 `@` 引用（TL20261213T041555）
+
+- 需求：输入框要变成「胶囊/气泡」形态，让用户一眼看出这一条用到了哪个技能、哪个 MCP、哪个文件。
+- 三方对照结论：pi 的 `@` 是纯路径补全（`packages/tui/src/autocomplete.ts` 的 `parsePathPrefix` / `buildCompletionValue`，含空格的路径自动加引号，目录补 `/` 继续下钻）；deepseek-harness 的 `@` 是统一引用菜单（`ui-input-trigger` 负责触发与候选，`ui-reference` 注册文件与会话两类来源），选中后插入原子 chip，文件和目录给绝对路径、会话给 `@[标题](dsh-session:…)` 并在 `agent/pre-step` 抓上下文；FreeHand 最简单，后端 `/api/files?cwd=&q=` 给 git 文件清单、前端插纯文本路径加空格。三家**都不把文件内容内联进 prompt**——模型自己用 read 工具读。
+- 决定一（用户）：第一阶段只做文件与目录，不碰会话引用。
+- 决定二（用户）：不用 textarea，改用自研富文本面做原子 chip。范围据此收敛为「带原子引用的纯文本」：根下只允许文本节点、chip 与 `<br>`，不做任何格式（加粗/列表/代码块），因此不需要 `document.execCommand`，也不需要 contenteditable 的格式语义；代价是撤销要自建快照栈。
+- 决定三（用户）：chip 用马卡龙色做「情绪色卡台」，六类各一色，亮暗两套。
+- 关键约束：chip 只是表现层。序列化文本仍是 `@path` / `@"a b.ts"` / `@dir/` / `/name args`，`parseCommand`、技能展开、agent 侧、历史派生都不改。
+- 视觉偏差备案：dsh 的 chip 只有彩色文字没有底色（`ReferenceChip.module.css` 的 `.chip` 只写 `color`），马卡龙胶囊是本项目第一次主动偏离 dsh 配色，色值不进 `design-tokens.css` 的 dsh 翻译层，单独落在 `styles/chips.css` 并写进 `docs/spec/ui-diff.md`。
+- 色卡台先行：`#kitchen` 新增「Chip 色卡」一节，六色 × 亮暗 × 默认/悬停/失效，另有 24px 行高内的行内节奏示例，供签收后再落进真组件。
+- 校验：`svelte-check` 0/0（新增 `styles/chips.css`、`routes/kitchen/ChipPalettePage.svelte`）。
+- 实现落点：`web/src/lib/composer/` 新增 `document.ts`（文档模型与序列化：`readNodes` / `serialize` / `replaceRange` / `caretOffset` / `setCaret` / `renderNodes` / `dirtyStructure`）、`DraftEditor.svelte`（contenteditable 面，撤销栈深 50，`beforeinput` 拦格式与段落、`paste` 转纯文本、组字期间不读写 DOM）、`chipMeta.ts`（类别→图标）、`ChipNode.svelte`（气泡展示态）、`mentions.ts`（发送文本切片段）。菜单类型收成 `blocks/menuItem.ts` 的 `MenuItem`，`/` 与 `@` 共用 `CommandMenu`（新增分组头与目录行的下钻钮）。`fuzzy.ts` 从指令表里抽出，新增 `rankPath`（文件名命中优先）。`commands.svelte.ts` 的 `detectTrigger` 增加触发字符参数与 `@"` 引号态。
+- 后端：`crates/oharness-serve/src/files_api.rs` 新增 `GET /api/files?cwd=&q=&limit=`，cwd 必须落在已登记工作区内（`/tmp` 实测被拒），枚举优先 `git ls-files -co --exclude-standard -z`、非 git 目录回落有界遍历（深度 8、扫描上限 20000、跳过 `.git`/`node_modules`/`target` 等），目录由文件父级链派生，服务端只做子串过滤与截断（缺省 500），排序交前端。`main.rs` 的 `query_value` 补上完整的百分号解码（原来只认 `%20`，中文路径会坏）。
+- 校验：`cargo test --workspace` 全绿（core 151、serve 8+2、contract 7、sessions 1），`cargo fmt --check` 通过，`svelte-check` 0/0。接口实测：`q=chips` → `web/src/styles/chips.css`；`q=docs/spec` → 目录 `docs/spec` 与其下文件；`cwd=/tmp` → 「该路径不在已登记的工作区内」。
+- 待跑（需要真实浏览器）：`@`/`/` 在行首、行中、URL 后的触发边界；`@"a b.ts"`（含空白路径）；目录连续下钻三层；中文输入法组字不打断；`Backspace` 跨 chip 整删；`⌘Z`/`⇧⌘Z` 覆盖 chip 增删；Shift+Enter 换行后自增高；粘贴多行富文本不带格式；指令 chip 后接参数仍执行正确；技能 chip 发送后后端展开正常；六色在亮暗两主题与 `#kitchen` 色卡台下的对比度。
+- 暂缓：能力徽标（「预设 · N 技能 · M MCP」）未做。MCP 是否作为可插入 chip 需要先定语义（只展示 vs 可点名引用工具），两问已提出但未拍板，故本轮不往输入面加未定义的第四类 chip。
+
+### 议题三十七：输入面的两处交互缺陷与独立小弹窗（TL20261213T054221）
+
+- 现象一：点权限/模型 chip 弹出的面板顶掉了输入框。改为**独立小弹窗**：输入框始终留在原位，弹窗绝对定位在按钮行上方（左侧 chip 靠左、右侧 chip 靠右，宽 340、`.glass-surface` 材质），同一个 chip 再点一次收起。
+- 现象二：弹窗开着时用鼠标点其他元素或空白处，弹窗不关。原因是判定用了「点是否落在卡片外」，而卡片里的输入框、按钮都算卡内。改为「点是否落在弹窗内」：命中 `.popover` 交给行自己处理，命中带 `aria-haspopup` 的 chip 交给它的 onclick 翻转（否则会先关再开闪一下），其余一律收起。
+- 现象三：面板选完行之后输入框丢焦点，接着打字无效。两个原因叠在一起：一是面板的行在点击后随即被移除，浏览器把焦点退回 body，同一帧里设的焦点会被覆盖；二是空文档时 `setCaret` 找不到落点，光标被放到编辑器之外。修法：`closePanel()` 在下一帧把焦点还给输入框；`setCaret` 增加兜底——`root` 里没有可落点时 `selectNodeContents(root)` 并折叠到开头；`apply()` 里先 `root.focus()` 再摆光标。
+- 现象四：`/help` 的指令表一闪就没了。`clearDraft()` 走到 `DraftEditor.clear()`，而 `clear()` 还会回调 `onCaret`，卡片侧的回调为了「打字即清提示」把 `notice` 置空，于是刚弹出的提示被自己抹掉。改为 `clear()` 不回调宿主，卡片自己在 `clearDraft()` 里归零 `draft` 与 `caretAt`。
+- 现象五：撤销无效。原实现是「改动前压栈」，但键入类改动走的是 `input` 事件，压进去的是改动**后**的状态，撤销等于原地踏步。改为只记「改动后」快照的单向历史（数组 + 游标，深 50），撤销/重做就是移动游标；`clear()` 重置历史。
+- 现象六：Shift+Enter 插换行后选区跑到卡片外，后续输入错位。根因是直接对 DOM Range 做 `insertNode`。改为走文档模型：`insertText()` 用 `replaceRange(nodes, caret, caret, text)`，与 chip 插入同一条路径，`insertTextAtCaret` 因此删除。
+- 现象七：`@"含 空白 的路径"` 永远匹配不到。`filesClient` 原来用 `URLSearchParams`，空格被编码成 `+`；服务端只做百分号解码，于是查询串变成字面加号。改为 `encodeURIComponent` 手拼（空格 → `%20`）。
+- 附带修正：菜单开着但一行没有时（刚下钻到空目录），回车不再穿透成「发送」。
+- 校验（headless Chrome + CDP，端口 9222，页面 5173）：`/help` 提示常驻且随后打字正常；权限弹窗点输入框/正文各一次都收起、焦点回到 `.draft`；chip 再点可开、另一个 chip 可切换；`@docs` 出 21 行、分组「文件/目录」、目录行带下钻钮；`@"probe with` 命中带空格路径并插入 chip，序列化为 `@"web/src/probe with space.ts"`（探针文件用完已删）；`@docs/spec/cost` 插 chip → 两次 Backspace 整删 → `⌘Z` 还原；Shift+Enter 后选区仍在编辑器内（offset 6）；粘贴多行保留换行；`请用 /compact` 插入指令 chip（`.chip-command`，lavender）。
+- 待补：技能 chip 未能端到端验证——内置技能 `oharness-help` 在本机是 `disabled: true`（`/api/commands` 返回），故 `/oh` 一行没有。功能本身已就绪，待把该技能重新启用后补测。
+
+### 议题三十八：通用设置里的默认工作区（TL20261213T044318）
+
+- 需求一（用户）：空会话输入区上方那颗「默认工作区」只是写死按钮，不能选也不能新建；希望两件事合到一起——既能选已登记的工作区，也能新建。
+- 需求二（用户）：通用设置里要能指定一个默认工作区，进入应用时自动切过去。
+- 需求三（用户）：空会话输入区上方那颗「默认工作区」要把「选已有」与「新建」合成一个入口，并接真实数据。
+- 语义拆分：`settings.currentWorkspace` 是运行时的「上次使用」，随时被左栏与芯片改写；新增 `settings.defaultWorkspace` 只做启动落点，空串表示沿用上次。两者都在 `oharness.settings`（localStorage），不进后端配置，老用户取值为空串、行为与改动前一致。
+- 启动落点收口在 `WorkspacesStore.settle()`：启动读取登记表时优先用默认工作区（须已登记），否则沿用上次，否则第一条。其余时机（新增/改名/排序/移除后刷新）不应用默认值，否则用户手动切换后只要登记一次就会被拽回默认工区。
+- 设置行交互：一行「默认工作区」，下拉里是「不指定（沿用上次）」+ 已登记工作区 + 「新建工作区…」。末项复用目录浏览器 `DirectoryDialog`，选完目录后先 `workspaces.add()` 登记、再写成默认；已保存的工区被移除时动态补一条「××（已移除）」，避免控件显示空白。
+- 嵌套弹窗缺陷：`SettingsModal` 有自己的 `Escape` 监听、并未走 `Modal` 组件，因此在设置页里开目录浏览器时按 Esc 会把两层一起关掉。新增 `web/src/lib/ui/modal/modalStack.ts`（`pushModal` / `popModal` / `isTopModal`），`Modal.svelte` 与 `SettingsModal.svelte` 都登记，只有栈顶那层响应 `Escape`。
+- 实现落点：`settings.svelte.ts` 增 `defaultWorkspace`；`workspaces.svelte.ts` 的 `settle(useDefault)`；`GeneralSection.svelte` 增行与目录浏览器接线；`Modal.svelte`、`SettingsModal.svelte` 接弹窗栈。
+- 芯片接线：新增 `blocks/WorkspaceMenu.svelte`（`.glass-surface` 浮层、绝对定位在芯片下方 4px、外点与 `Esc` 收起，点芯片本身不算外点；行高 34、字号 13、行尾 16px 勾槽，选中行整条品牌色；列为「不指定（沿用上次）」+ 已登记工区 + 分隔线 + 「新建工作区…」）。`MainPanel.svelte` 的 `onMount` 补 `workspaces.load()`，芯片文案取 `pending?.workspacePath ?? 当前会话?.workspacePath ?? workspaces.current`（空串显示「默认工作区」），选中后 `workspaces.switchTo()`；空会话再 `sessions.create(path)`（`create()` 内部先 `discardPending()`），有历史的会话不迁移（服务端不支持改 cwd）。
+- 校验：`npx svelte-check` 0/0。CDP 实测（headless Chrome 9222 + 5173 + serve 8788）：在设置里点「新建工作区…」→ 目录浏览器 → `/tmp/oh-ws-a` → 下拉立刻显示 `oh-ws-a`、偏好写入 `/private/tmp/oh-ws-a`；刷新后 `currentWorkspace` 落在该目录；从设置页开目录浏览器按一次 Esc 只关目录浏览器、设置仍在，再按一次才关设置；移除该工区登记后刷新回落 `OHarness`、设置行显示 `oh-ws-a（已移除）`；点「新会话」后左栏 pending 行出现在 `oh-ws-a` 组下，服务端会话日志 `cwd` 为该目录。测试用的工区登记、空会话与临时目录已清理，浏览器偏好复原。
+- 芯片实测：`新会话` 后芯片显示 `OHarness`；点开菜单出「不指定（沿用上次）/ OHarness（勾）/ 新建工作区…」；`Esc` 与外点都收起且 `aria-expanded` 回 `false`；经菜单新建 `/tmp/oh-ws-b` 后芯片变 `oh-ws-b`、左栏 pending 行移到该组；再选回 `OHarness` 后芯片与分组同步切回。截图确认菜单落在芯片下方、材质与左栏视图菜单一致。
+- 附带修正：`workspaces.switchTo()` 补 `saveSettings()`，否则切完工区不刷新页面时偏好文件里仍是上一次的路径（`beforeunload` 才写）。
+- 待做：同一行的模式 chip 仍未接数据与弹窗，点击无反应。
+
+### 议题三十九：目录选择器改成资源管理器（TL20261213T050051）
+
+- 现象：`DirectoryDialog` 是一个 520px 的「一条地址栏 + 260px 文件夹列表 + 两粒按钮」，只有目录、没有面包屑/侧栏/键盘导航，面板还是不透明 `bg-layer-2`。产品意见是「太极简，不像资源管理器」。
+- 决定一（用户）：列表**显示文件**，不只是文件夹。
+- 决定二（用户）：加「在系统资源管理器打开」按钮，接受后端新增接口。
+- 决定三（用户）：弹窗玻璃**全站统一**，设置页一起换。
+- 决定四（用户）：左栏「位置」**带上已登记工作区**。
+- 决定五（用户）：左右双栏、**滚动分离**。
+- 后端：`GET /api/fs/list` 除 `dirs` 外返回 `files: [{name, path, size}]`，新增 `hidden=1`（默认仍跳过点开头与符号链接），单层上限 2000 并带 `truncated`；新增 `POST /api/fs/reveal`（`canonicalize` → 必须是目录 → `open` / `xdg-open` / `explorer`，命令与参数分开传，不走 shell）。查询串解码复用 `main.rs` 的 `query_value`，不在 `workspaces_api` 里再抄一份。
+- 前端材质：`Modal` 与 `SettingsModal` 共用 `--modal-*` 一组变量（见 `docs/spec/liquid-glass.md` 第八节）；遮罩从 dsh 的 `rgba(0,0,0,.24)` 降到 `.16`（暗 `.34`）+ `blur(10px)`，面板按弹窗栈分「垫底 / 叠层」两档不透明度，`modalStack.ts` 判定，组件不传参。
+- 前端结构：`DirectoryDialog` 重写为四段——标题栏（含「在系统资源管理器中打开」）、工具行（面包屑 / ⌘L 切地址栏 + 当前层搜索 + 隐藏项开关）、双栏主体（左栏 148px「位置」：主目录 / 桌面 / 文稿 / 下载 / 已登记工作区，马卡龙圆点；右栏列表：文件夹在前且可选中进入，文件在后、低对比度、带尺寸、`aria-disabled`）、底栏（当前路径可复制 + 新建文件夹内联输入 + 取消 + 选择此文件夹）。键盘 ↑↓ / Enter / Backspace，双击进入目录。
+- 双栏定高与滚动：`.browser` 定高 `min(560px, 100vh - 240px)` 且 `grid-template-rows: minmax(0, 1fr)`，`.places` 与 `.list` 各自 `overflow-y: auto` + `overscroll-behavior: contain`，弹窗主体不再滚。**踩坑**：只给 `.browser` 写 `height` 不够——grid 项默认 `min-height: auto` 会按内容撑高，两栏的 `clientHeight` 仍是内容高度、滚动条永不出现；必须再给 `.main` 与行模板都收口。
+- 按钮返工（用户两次指出）：主按钮在暗色下是白底（dsh 的 `button-primary-fill` 指向 `neutral-bluish-50`），次按钮用 `inset box-shadow` 假装边框、上边看不见。改为自有令牌 `--btn-primary-*`（亮 `rgb(65,118,230)` / 暗 `rgb(86,134,254)`）与 `--btn-outline-border`，`btn-outline` 改成四边 1px 实描边、无投影；目录选择器的临时 `.ghost/.primary` 样式删除，改用 `Button` 组件。输入框补齐 `--field-border` / `--field-border-focus`。
+- 校验：`npx svelte-check` 0/0；`cargo test -p oharness-serve` 全绿（9 + 2 + 7 + 1）、`cargo fmt --check` 通过。CDP 实测：弹窗双栏 `clientHeight` 560 / 列表 `522 vs 2014` 独立滚动、`body.scrollTop = 0`；文件行 `aria-disabled=true` 且带尺寸；隐藏项开关出 `.android` 等；面包屑、键盘 ↑↓/Enter/Backspace、内联新建文件夹、搜索高亮均通过；设置页叠开目录浏览器时内层更透、Esc 一次只关内层；`POST /api/fs/reveal` 返回 200 且 Finder 前台出现该目录。
+- 附带修正一：目录选择器底栏主按钮原来引用了不存在的 `--dsw-alias-label-primary-inverted`（拼成了 `-invert`），暗色下白底白字。
+- 附带修正二（用户报「地址栏输入 `/` 会被过滤」）：弹窗挂载时用一个 `$effect` 里跑 `open()`，而 `open()` 会读 `pathInput`，于是地址栏每敲一个字符就重读目录、`apply()` 把输入覆写回当前路径，看起来像字符被吃掉。改成 `onMount` 只跑一次。
+- 附带修正四（用户报「默认进入页面打 `@` 说没有可引用文件」）：`ComposerCard` 的引用根目录只取当前会话的 `workspacePath`，首启还没建会话时是 `null`，`references.search(null, …)` 直接清空候选。改为「会话工作区优先，没有会话时回退到左栏当前工作区（`workspaces.current`）」，并在挂载时补 `workspaces.load()`。CDP 实测：不建会话、直接打 `@` 即列出 `LICENSE` / `DESIGN.md` / `Cargo.toml` 等工作区文件。
+- 附带修正三（用户报「能输入 `/`，但不会自动切换视图」）：地址栏补「自动跟随」——手输态下停手 350ms 后静默读一次输入中的路径，读通就切过去；读不通（打到一半的路径）保持当前层、不弹错，回车仍走会报错的 `open()`。
+  - 注意与修正二的边界：跟随逻辑不能放在「读 `pathInput` 的 `$effect` 里直接调 `open()`」——那正是地址栏被覆写的原因；跟随用防抖定时器，且只在 `path === pathInput`（期间没继续打字）时才 `apply()`。
+  - CDP 复测：敲 `/` 后值为 `/`；续打 `.../web/src` 停手后视图自动切到该目录（`data`/`lib` 两行），再改 `.../docs` 又自动切到 `reports`/`spec`；打不存在的 `.../zzz` 时保持原视图不报错；回车路径 `/Users/titor/harness` 正常跳转、面包屑为 `Users / titor / harness`。
+
+### 议题四十：`@` 会话引用 v1（TL20261213T063012）
+
+- 背景：`ChipKind` 早有 `session`、`CHIP_GLYPHS.session = queue-outline`、`chips.css` 的两套 `.chip-session` 配色，但 `@` 菜单里没有任何入口，等于预留位空着。
+- 范围划分（用户）：v1 只做到「能引、看得见、发得出」，即契约 + 候选行 + 插入 chip；把对方会话内容注入 prompt（服务端展开 `<session>` 段）留 v2。理由是先打通序列化契约，v2 只需在 `run()` 里加一步，前端不改。
+- 契约（写进 `docs/spec/composer-input.md` 第 5.1 节）：序列化文本固定 `@session:<id>`（id 无空白，不需要 `@"` 引号态）；chip 的 `label` 是会话标题、DOM `title` 放 id；未知 id 与手打文本一律原样保留，不报错。
+- 候选来源：直接读前端已有的 `sessions.active + archived`，**不新增后端接口**——左栏本来就有一份列表，为「列自己」再开一条路由没有收益。排除当前会话（引用自己无意义），标题按 `fuzzy.ts` 的 `rank`，同档按 `updatedAt` 倒序，最多 20 行。
+- 排序与分组：会话组固定排在最前，其后才是目录 / 文件。理由：会话名是自然语言、区分度低，放最后会被几十个文件候选压掉。
+- 行内容：主文案＝标题（空标题回落「未命名会话」），次文案＝`工作区目录名 · 相对时间`。工作区名取 `workspacePath` 末段——`workspaceKey` 在本机是 `d611911e` 这样的库目录名，用户认不出。
+- 实现落点：`menuItem.ts` 的 `kind` 加 `"session"`；`ReferencesStore` 拆出 `sessionRows()` / `fileRows()`，`items()` 合并；`ComposerCard.acceptRow()` 加 `case "session"` 插 chip。
+- 校验：`npx svelte-check` 0/0。CDP 实测：不建会话时 `@` 首屏即「会话」组，「文件」组在其后；`@git` 只留一条会话；打开某会话后该会话从候选消失（18 行）；点行插入 `chip-session`，`data-text` 为 `@session:oh-…`、`data-label` 为标题、暗色前景色 `rgb(255,182,201)`。
+- 待办（v2）：服务端 `expand_sessions()` 读对方日志、抽 user/assistant 正文、按上限截断包 `<session>` 段；气泡侧与文件引用共用 `confirmed` 规则渲染 chip；需要同时定 token 预算。
+
+### 议题四十一：`@` 菜单的搜索栏与键盘跟随（TL20261213T064500）
+
+- 现象（用户）：上下键走到看不见的行时，视图不跟着滚，等于「导航失明」。
+- 现象（用户建议）：把搜索栏融进菜单，并且文件和会话要分组。分组本来就有（会话 / 目录 / 文件），所以这轮补的是搜索栏。
+- 滚动：`CommandMenu` 加 `$effect`，读高亮下标与行元素，用 `getBoundingClientRect` 的差算 `scrollTop` 增量。不用 `scrollIntoView`——它会连带滚动页面与其它可滚祖先，弹窗与卡片里容易出现整页位移。
+- 搜索栏：位置在 `.viewport` 之外的顶部，不随列表滚动；只改筛选词，不动编辑器里的 `@` 触发片段（接受候选时仍只替换 `@` 那一段）。筛选词在每次重新触发时从编辑器重算、`closePalette()` 清空，避免「上次搜了 docs，下次打 `@` 只剩 docs 结果」。
+- 焦点：搜索栏是可选入口，不自动抢焦点（否则句子中间打 `@` 会中断输入）；但一旦点进去，上下键 / 回车 / Esc 必须由同一套 `paletteKey` 接住，且 Esc 后要把焦点交还编辑器——否则后续输入落进已卸载的输入框。
+- 命名：类名用 `filter-*`。原本写成 `search-*`，与左栏搜索框的 `.search-input` 撞名，实测里取到的是左栏那个框，白白排查一轮。
+- 校验：`svelte-check` 0/0。CDP 实测：30 次下键后 `scrollTop 823`、高亮行始终可见；搜索栏 `docs` 收到 21 行；Esc 关闭且焦点回编辑器；重新触发筛选词回到空、69 行；回车插入 `@docs/Release.md`。

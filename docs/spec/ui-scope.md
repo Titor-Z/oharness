@@ -56,7 +56,7 @@
 | `ui-model-selection` | 模型选择 chip 与面板 | 未做（chip 为静态） |
 | `ui-permission-presets` | 权限模式 chip | 未做 |
 | `ui-agent-preset` | 模式选择卡片与说明页 | 已搬（设置页内） |
-| `ui-attachment` / `ui-file-drag` / `ui-input-trigger` / `ui-reference` | composer 的附件、拖拽、`/`、`@` | 未做 |
+| `ui-attachment` / `ui-file-drag` / `ui-input-trigger` / `ui-reference` | composer 的附件、拖拽、`/`、`@` | 进行中（`/` 与 `@` 菜单、chip 输入面、马卡龙色卡台；附件与拖拽未做） |
 | `ui-context-menu` / `ui-commands` / `ui-shortcuts` | 右键菜单、命令面板、快捷键 | 未做 |
 | `ui-sidebar-right` / `ui-sidebar-files` / `ui-sidebar-documentpreview` | 右栏容器、文件树、预览 | 部分（引导页已搬，文件树与预览未做） |
 | `ui-approval` | 审批弹窗 | 未做 |

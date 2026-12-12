@@ -82,6 +82,10 @@ DeepSeek 标签页），并且每次只与**最新**的一张比。
 | 空会话丢弃 | — | 新建未发消息即切走时，`discardPending()` 删除本地行与服务端空日志 | 已修待验 |
 | 工作区行动作 | 悬停出 `…` 菜单触发器 + 新建会话钮（`IconNewChatOutlineRegular` 14、gap 12；`ui-workspace/.../rows/Rows.tsx` 的 `ProjectRow.rowActions`） | 已补两项：`…` 菜单（仅「归档所有会话」）与新建会话（`create({cwd})`，cwd 取工作区路径）；dsh 的菜单项重命名工作区 / 在 Finder 中显示 / 删除工作区因后端无对应接口，按 2.6 删除 | 已修待验 |
 | 会话行横向尺寸 | `padding-inline-start: calc(12px - 3px + var(--dsh-workspace-indent))`、slot 16×20、title `margin: 0 12px 0 6px`（`Rows.module.css:1-16`、`SidebarRoot.module.css:11-13`） | 仍用实测值 15 / slot 14 / gap 6，净文字 x=47 与截图一致；`--dsh-workspace-indent` 的实际取值未找到，故本轮不改，待复核 | 待修 |
+| chip 视觉 | `ui-conversation/input/editor/ReferenceChip.module.css` 的 `.chip`：无底色，只声明 `color`、`gap 3`、`max-width 240`、`user-select none`；`CommandChip` 同样只有文字 | 马卡龙情绪胶囊：高 20、圆角 999、左右内边距 6、`0.5px` 同色描边，六类各一色（`styles/chips.css` 单点定义，亮暗两套）；`inline-flex`、`gap 3`、`max-width 240`、负 1px 上下外边距保行高节奏沿用 dsh | 主动偏离：产品要求「情绪色卡台」，dsh 的纯文字 chip 无法一眼读出「用了什么」 | TL20261213T041555 |
+| 权限/模型 chip 的展开方式 | dsh/pi 的 chip 展开为卡片内嵌面板，顶掉输入框（`ComposerPanel` 那一套） | 改为**独立小弹窗**：输入框常驻，弹窗绝对定位在按钮行上方（340px 宽、`.glass-surface`），同一个 chip 再点收起，点弹窗以外收起并把焦点还给输入框 | 用户明确要求「chip 用小弹窗，只有 `/` 与输入框共用一个输入面」；键入不再被面板打断 | TL20261213T054221 |
+| chip 承载面 | dsh 用 Lexical（`input/editor/ComposerContentEditable.tsx` 绑定 shell 自有编辑器） | 自研 `contenteditable`：根下只允许文本 / chip / `<br>`，`normalize()` 收口，`beforeinput` 拦段落与格式类，`paste` 转纯文本，快照撤销栈 | 不引入 Lexical；依赖零增，行为面收敛到「带原子引用的纯文本」 | TL20261213T041555 |
+| `@` 候选数据源 | dsh 走 Host `fileReferences/list` + `sessionReferenceResolver`，文件在前、会话在后，会话引用要在 `agent/pre-step` 抓上下文 | 第一阶段只做文件与目录：`GET /api/files?cwd=&q=&limit=`，`git ls-files -co --exclude-standard` 为主、非 git 目录有界遍历回落；会话引用另立任务 | 行为差异：没有 Host 侧文件服务，候选由本地 Rust 侧给出 | TL20261213T041555 |
 
 ## 三、平台差异（不算缺陷，不修）
 
