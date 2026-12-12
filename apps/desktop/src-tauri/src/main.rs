@@ -1,99 +1,73 @@
 //! OHarness 桌面宿主。
 //!
-//! 只做三件事：列会话、跑一轮对话并把增量通过 Channel 推给前端、汇总成本。
-//! agent 本体在 oharness-core，本文件不含业务逻辑。
+//! 只做三件事：同步绑好本地桥端口、起后台服务线程、用启动动画窗盖住主窗加载。
+//! agent 与 HTTP 接口都在 `oharness-serve`，本文件不含业务逻辑。
 
-mod contract;
-mod sessions;
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use tauri::ipc::Channel;
+use tauri::WebviewUrl;
+use tauri::webview::WebviewWindowBuilder;
 
-use contract::{CostSnapshot, ServerEvent, SessionSummary};
-use sessions::{
-    SessionOptions, collect_cost, list_sessions, resolve_session_path, run_turn, start_session,
-};
+/// 启动动画最短停留：描边 480ms + 弹入 380ms + 文字两段淡入。
+const SPLASH_MIN: Duration = Duration::from_millis(1400);
 
-/// 会话目录：默认项目下 `.oharness/sessions`。
-fn session_dir() -> PathBuf {
-    std::env::var_os("OHARNESS_SESSION_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(".oharness/sessions"))
-}
-
-/// 列出会话。
-#[tauri::command]
-fn sessions() -> Result<Vec<SessionSummary>, String> {
-    list_sessions(&session_dir())
-}
-
-/// 新建会话，返回会话 ID。
-#[tauri::command]
-fn new_session(cwd: String) -> Result<String, String> {
-    let options = SessionOptions {
-        cwd: PathBuf::from(cwd),
-        session_dir: session_dir(),
-        docs_root: docs_root(),
-    };
-    start_session(&options)
-}
-
-/// 读取已有会话的累计成本。
-#[tauri::command]
-fn cost_of(session_id: String) -> Result<CostSnapshot, String> {
-    let path = resolve_session_path(&session_dir(), &session_id)?;
-    collect_cost(&path)
-}
-
-/// 跑一轮对话。增量通过 `channel` 推给前端。
-#[tauri::command]
-async fn send_message(
-    session_id: String,
-    text: String,
-    cwd: String,
-    channel: Channel<ServerEvent>,
-) -> Result<(), String> {
-    let options = SessionOptions {
-        cwd: PathBuf::from(cwd),
-        session_dir: session_dir(),
-        docs_root: docs_root(),
-    };
-    // agent 使用阻塞式 HTTP，放到阻塞线程里跑，避免占用运行时。
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = match resolve_session_path(&options.session_dir, &session_id) {
-            Ok(path) => path,
-            Err(error) => {
-                let _ = channel.send(ServerEvent::Error { message: error });
-                return;
-            }
-        };
-        if let Err(error) = run_turn(&options, &path, &text, &channel) {
-            let _ = channel.send(ServerEvent::Error { message: error });
-        }
-    })
-    .await
-    .map_err(|error| format!("任务失败：{error}"))?;
-    Ok(())
-}
-
-/// Pi 文档根：用于保持系统提示词与 Pi 一致。
-fn docs_root() -> PathBuf {
-    if let Some(value) = std::env::var_os("OHARNESS_DOCS_ROOT") {
-        return PathBuf::from(value);
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".bun/install/global/node_modules/@earendil-works/pi-coding-agent")
-}
+/// 本地桥首选端口；被占用时向上试 10 个。
+const BRIDGE_PORT: u16 = 8788;
 
 fn main() {
+    // 先同步绑定端口：毫秒级，绑定成功后前端拿到的地址一定可用。
+    let (listener, port) = match oharness_serve::server::bind_in_range(BRIDGE_PORT, 10) {
+        Ok(bound) => bound,
+        Err(error) => {
+            eprintln!("本地桥无法启动：{error}");
+            std::process::exit(1);
+        }
+    };
+    std::thread::spawn(move || {
+        if let Err(error) = oharness_serve::server::serve(listener) {
+            eprintln!("本地桥启动失败：{error}");
+        }
+    });
+
+    let started = Instant::now();
+
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            sessions,
-            new_session,
-            cost_of,
-            send_message
-        ])
+        .setup(move |app| {
+            let splash =
+                WebviewWindowBuilder::new(app, "splash", WebviewUrl::App("splash.html".into()))
+                    .title("oharness")
+                    .inner_size(480.0, 360.0)
+                    .resizable(false)
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .center()
+                    .build()?;
+
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("oharness")
+                .inner_size(1140.0, 760.0)
+                .min_inner_size(900.0, 600.0)
+                .visible(false)
+                .initialization_script(format!(
+                    "window.__OHARNESS_BRIDGE__ = 'http://127.0.0.1:{port}';"
+                ))
+                .build()?;
+
+            // 动画播完再交棒：主窗先隐形加载，到点显示、关掉启动窗。
+            std::thread::spawn(move || {
+                if let Some(wait) = SPLASH_MIN.checked_sub(started.elapsed()) {
+                    std::thread::sleep(wait);
+                }
+                let _ = main.show();
+                let _ = main.set_focus();
+                let _ = splash.close();
+            });
+
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }

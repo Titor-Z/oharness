@@ -13,6 +13,7 @@ dist/
 
 # Tauri
 /apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/schemas/
 
 # 本地环境与凭证
 .env

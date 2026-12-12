@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>oharness · 启动</title>
+<style>
+  :root{
+    --bg:#0B0C0E;
+    --text:#E8E9EC;
+    --muted:#8A8F99;
+    --mono:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --ease-out:cubic-bezier(.22,1,.36,1);
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{height:100%;margin:0;background:var(--bg)}
+  body{
+    background:var(--bg);color:var(--text);font-family:var(--sans);
+    display:grid;place-items:center;overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    user-select:none;-webkit-user-select:none;
+  }
+
+  .stage{width:min(420px, 100% - 48px);text-align:center}
+
+  .mark{width:96px;height:96px;color:var(--text);display:block;margin:0 auto 26px}
+  .mark path{
+    stroke-dasharray:1;stroke-dashoffset:1;
+    transition:stroke-dashoffset 480ms var(--ease-out);
+  }
+  .mark.drawn path{stroke-dashoffset:0}
+  .mark .p2{transition-delay:90ms}
+  .mark .p3{transition-delay:180ms}
+
+  .mark .core{
+    opacity:0;transform:scale(.4);transform-origin:32px 32px;
+    transition:opacity 220ms ease-out, transform 380ms cubic-bezier(.34,1.56,.64,1);
+  }
+  .mark.filled .core{opacity:1;transform:scale(1)}
+
+  .wordmark{
+    margin:0 0 8px;font:500 15px/1 var(--mono);
+    letter-spacing:.22em;text-transform:uppercase;
+    opacity:0;transform:translateY(8px);
+    transition:opacity 260ms ease-out, transform 320ms var(--ease-out);
+  }
+  .wordmark.on{opacity:1;transform:none}
+
+  .version{
+    margin:0;font:400 11px/1.5 var(--mono);color:var(--muted);
+    letter-spacing:.12em;text-transform:uppercase;
+    opacity:0;transform:translateY(8px);
+    transition:opacity 260ms ease-out, transform 320ms var(--ease-out);
+  }
+  .version.on{opacity:1;transform:none}
+
+  @media (prefers-reduced-motion: reduce){
+    .mark path,.mark .core,.wordmark,.version{transition:none !important}
+  }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <svg class="mark" id="mark" viewBox="0 0 64 64" role="img" aria-label="oharness">
+    <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+      <path class="p1" pathLength="1" d="M22 14H10V50H22"/>
+      <path class="p2" pathLength="1" d="M42 14H54V50H42"/>
+      <path class="p3" pathLength="1" d="M32 23V41"/>
+    </g>
+    <circle class="core" cx="32" cy="32" r="2.4" fill="currentColor"/>
+  </svg>
+
+  <p class="wordmark" id="wordmark">oharness</p>
+  <p class="version" id="version">v0.1.0-beta</p>
+</div>
+
+<script>
+  const mark = document.getElementById("mark");
+  const wordmark = document.getElementById("wordmark");
+  const version = document.getElementById("version");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /** 播放一次启动动画：描边 → 中心点弹入 → 文字淡入。 */
+  const play = () => {
+    mark.classList.add("drawn");
+    if (reduced) {
+      mark.classList.add("filled");
+      wordmark.classList.add("on");
+      version.classList.add("on");
+      return;
+    }
+    setTimeout(() => mark.classList.add("filled"), 520);
+    setTimeout(() => wordmark.classList.add("on"), 620);
+    setTimeout(() => version.classList.add("on"), 760);
+  };
+
+  setTimeout(play, 80);
+</script>
+</body>
+</html>

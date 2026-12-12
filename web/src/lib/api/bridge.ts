@@ -5,8 +5,16 @@
  * 端口与 `~/.oharness/config.json` 的 `server.port` 一致（8787 已被本地网关占用）。
  */
 
-/** 本地桥地址。 */
-export const BRIDGE_BASE = "http://127.0.0.1:8788";
+/** 默认本地桥地址（浏览器里开发时使用）。 */
+const DEFAULT_BRIDGE_BASE = "http://127.0.0.1:8788";
+
+/**
+ * 本地桥地址。
+ *
+ * 桌面壳端口可能与默认值不同，启动时会通过 `window.__OHARNESS_BRIDGE__` 注入实际地址。
+ */
+export const BRIDGE_BASE =
+  (globalThis as { __OHARNESS_BRIDGE__?: string }).__OHARNESS_BRIDGE__ ?? DEFAULT_BRIDGE_BASE;
 
 /** 接口返回的错误体。 */
 interface ErrorBody {

@@ -1,0 +1,13 @@
+[package]
+name = "oharness-desktop"
+version = "0.1.0-beta"
+edition = "2024"
+license.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+oharness-serve = { path = "../../../crates/oharness-serve" }
+tauri = { version = "2", features = [] }
