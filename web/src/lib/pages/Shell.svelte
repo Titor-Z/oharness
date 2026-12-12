@@ -12,6 +12,7 @@
   } from "@/lib/layout/columns.ts";
   import DragHandle from "@/lib/layout/DragHandle.svelte";
   import Sidebar from "./Sidebar.svelte";
+  import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
   import MainPanel from "./MainPanel.svelte";
   import RightPanel from "./RightPanel.svelte";
   import SettingsModal from "@/lib/settings/SettingsModal.svelte";
@@ -137,7 +138,7 @@
 
   /** 新建会话：建完即切过去，主界面由 `sessions.onOpen` 清空。 */
   async function newSession(): Promise<void> {
-    await sessions.create();
+    await sessions.create(workspaces.current === "" ? undefined : workspaces.current);
   }
 </script>
 

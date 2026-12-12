@@ -8,9 +8,11 @@
   import { effortLabel } from "@/lib/conversation/presentation";
   import {
     COLLAPSE_TIMINGS,
+    COMMAND_LABELS,
     FOLDED_REPLIES,
     TRANSCRIPT_MODES,
   } from "@/lib/conversation/presentation";
+  import type { CommandLabelMode } from "@/lib/conversation/presentation";
 
   /**
    * 通用设置。结构对齐 dsh 实机：无页标题、无卡片容器，整页是平铺的行 +
@@ -33,6 +35,7 @@
   const TRANSCRIPTS = TRANSCRIPT_MODES.map((item) => ({ id: item.id, label: item.label }));
   const COLLAPSES = COLLAPSE_TIMINGS.map((item) => ({ id: item.id, label: item.label }));
   const FOLDED = FOLDED_REPLIES.map((item) => ({ id: item.id, label: item.label }));
+  const COMMAND_LABEL_OPTIONS = COMMAND_LABELS.map((item) => ({ id: item.id, label: item.label }));
 
   const MIN_FONT_SIZE = 12;
   const MAX_FONT_SIZE = 20;
@@ -80,6 +83,13 @@
     const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, settings.contentFontSize + delta));
     if (next === settings.contentFontSize) return;
     settings.contentFontSize = next;
+    applySettings();
+  }
+  /** 默认会话条数：取整后夹取 1–99；空串与非法值忽略。 */
+  function setSessionRows(event: Event): void {
+    const raw = Number((event.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(raw)) return;
+    settings.sessionRows = Math.min(99, Math.max(1, Math.floor(raw)));
     applySettings();
   }
 </script>
@@ -161,6 +171,22 @@
     </div>
   </div>
 
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">默认会话条数</div>
+      <div class="row-desc">左栏每组默认显示的会话数，点「展开其余」每次再加载这么多条</div>
+    </div>
+    <input
+      class="number"
+      type="number"
+      min="1"
+      max="99"
+      aria-label="默认会话条数"
+      value={settings.sessionRows}
+      oninput={setSessionRows}
+    />
+  </div>
+
   {#if EFFORTS.length > 0}
     <div class="row">
       <div class="row-text">
@@ -182,6 +208,19 @@
       <div class="row-desc">当前默认模型可容纳的上下文长度</div>
     </div>
     <span class="capacity">{contextLabel}</span>
+  </div>
+
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">指令显示</div>
+      <div class="row-desc">输入框 / 菜单里命令名的显示方式</div>
+    </div>
+    <Select
+      label="指令显示"
+      value={settings.commandLabels}
+      options={COMMAND_LABEL_OPTIONS}
+      onchange={(id) => (settings.commandLabels = id as CommandLabelMode)}
+    />
   </div>
 
   <div class="row">
@@ -275,6 +314,24 @@
     font-weight: 400;
     line-height: 18px;
     color: var(--dsw-alias-label-tertiary);
+  }
+
+  /* 默认会话条数输入框：窄宽右对齐，数字等宽。 */
+  .number {
+    box-sizing: border-box;
+    flex: none;
+    width: 96px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0.5px solid var(--dsw-alias-border-l3);
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-1);
+    font: inherit;
+    font-size: 13px;
+    line-height: 18px;
+    text-align: right;
+    color: var(--dsw-alias-label-primary);
+    font-variant-numeric: tabular-nums;
   }
 
   /* 外观块：标题 + 三块主题，底部与其它行一样收一条分隔线。 */

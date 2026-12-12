@@ -223,6 +223,7 @@
     max-width: 100%;
     min-height: calc(22px + var(--dsh-content-font-delta-secondary, 0px));
     padding-top: 4px;
+    padding-bottom: 4px;
     font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
     line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
   }

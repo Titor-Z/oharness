@@ -21,7 +21,9 @@
   background: var(--dsw-alias-button-primary-fill);
 }
 
-.mark {
+/* 内部标记类挂在 .checkbox 下：裸 `.mark` 会命中各菜单「当前选中项」的对勾槽，
+   把它们的 visibility 一并按掉。 */
+.checkbox .mark {
   position: absolute;
   inset: 0;
   margin: auto;
@@ -37,7 +39,7 @@
   visibility: visible;
 }
 
-.dash {
+.checkbox .dash {
   position: absolute;
   inset: 0;
   margin: auto;

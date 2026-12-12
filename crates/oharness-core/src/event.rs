@@ -102,6 +102,80 @@ pub enum SessionEntry {
         /// 消息体。
         message: Message,
     },
+    /// 一条指令执行结果。只进日志与回放，不进模型请求。
+    Command {
+        /// 发生时间。
+        timestamp: String,
+        /// 指令名（不含斜杠）。
+        name: String,
+        /// 去掉指令名之后的原始输入。
+        #[serde(default)]
+        input: String,
+        /// `ok` 或 `error`。
+        #[serde(default)]
+        status: String,
+        /// 给用户看的结果文本。
+        #[serde(default)]
+        text: String,
+    },
+    /// 一次上下文压缩。最后一个压缩事件决定派生历史从哪里开始。
+    Compaction {
+        /// 发生时间。
+        timestamp: String,
+        /// 摘要正文（已带 `<compacted-summary>` 包装）。
+        summary: String,
+        /// 保留从哪个事件下标开始的原文；之前的内容由摘要代表。
+        #[serde(rename = "keepFrom", default)]
+        keep_from: usize,
+        /// 被摘要覆盖的下标区间 `[from, to)`，仅用于审计与报表。
+        #[serde(default)]
+        shadowed: ShadowedRange,
+        /// 压缩前估算的上下文 token。
+        #[serde(rename = "tokensBefore", default)]
+        tokens_before: u64,
+        /// 压缩后估算的上下文 token。
+        #[serde(rename = "tokensAfter", default)]
+        tokens_after: u64,
+        /// 摘要用的 provider。
+        #[serde(default)]
+        provider: String,
+        /// 摘要用的模型。
+        #[serde(default)]
+        model: String,
+        /// 摘要调用本身的用量。
+        #[serde(default)]
+        usage: Usage,
+        /// 压缩前的缓存温度：`warm` / `cold` / `unknown`。
+        #[serde(default)]
+        cache: String,
+        /// 从被压缩区间派生的文件操作。
+        #[serde(default)]
+        details: CompactionDetails,
+    },
+}
+
+/// 被压缩覆盖的事件下标区间。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowedRange {
+    /// 起点（含）。
+    #[serde(default)]
+    pub from: usize,
+    /// 终点（不含）。
+    #[serde(default)]
+    pub to: usize,
+}
+
+/// 压缩附带的文件操作摘要，从事件日志里的工具调用派生，不取自模型自述。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionDetails {
+    /// 被读过的文件。
+    #[serde(rename = "readFiles", default)]
+    pub read_files: Vec<String>,
+    /// 被改过的文件。
+    #[serde(rename = "modifiedFiles", default)]
+    pub modified_files: Vec<String>,
 }
 
 /// 消息体。角色命名与 Pi 的会话存档一致，便于后续对齐。

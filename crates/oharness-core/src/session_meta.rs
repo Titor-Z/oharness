@@ -72,6 +72,12 @@ pub struct SessionMeta {
     pub models: Vec<ModelUsage>,
     /// 是否已归档（隐藏）。
     pub archived: bool,
+    /// 是否置顶；置顶会话在列表里排在本组最前。
+    #[serde(default)]
+    pub pinned: bool,
+    /// 手动排序序号，从 1 起；`0` 表示未排序（仍按最近更新排）。
+    #[serde(default)]
+    pub order: u64,
     /// 索引文档版本。
     pub schema_version: u32,
 }
@@ -102,6 +108,8 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
         preset: String::new(),
         schema_version: SCHEMA_VERSION,
         archived: is_archived(path),
+        pinned: is_pinned(path),
+        order: read_order(path),
         ..SessionMeta::default()
     };
 
@@ -144,7 +152,9 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
             SessionEntry::ModelChange { timestamp, .. }
             | SessionEntry::ThinkingLevelChange { timestamp, .. }
             | SessionEntry::PolicyChange { timestamp, .. }
-            | SessionEntry::PresetChange { timestamp, .. } => {
+            | SessionEntry::PresetChange { timestamp, .. }
+            | SessionEntry::Command { timestamp, .. }
+            | SessionEntry::Compaction { timestamp, .. } => {
                 meta.updated_at = parse_millis(timestamp).unwrap_or(meta.updated_at);
             }
         }
@@ -233,6 +243,30 @@ pub fn session_cwd(path: &Path) -> Option<String> {
     })
 }
 
+/// 置顶标记文件路径。
+pub fn pin_marker(path: &Path) -> PathBuf {
+    path.with_extension("pin")
+}
+
+/// 是否置顶。
+pub fn is_pinned(path: &Path) -> bool {
+    pin_marker(path).exists()
+}
+
+/// 写入或移除置顶标记。
+pub fn set_pinned(path: &Path, pinned: bool) -> Result<(), String> {
+    let marker = pin_marker(path);
+    match pinned {
+        true => std::fs::write(&marker, "")
+            .map_err(|error| format!("写入置顶标记失败（{}）：{error}", marker.display())),
+        false => match std::fs::remove_file(&marker) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("删除置顶标记失败（{}）：{error}", marker.display())),
+        },
+    }
+}
+
 /// 归档标记文件路径。
 pub fn archive_marker(path: &Path) -> PathBuf {
     path.with_extension("archived")
@@ -254,6 +288,33 @@ pub fn set_archived(path: &Path, archived: bool) -> Result<(), String> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("删除归档标记失败（{}）：{error}", marker.display())),
         },
+    }
+}
+
+/// 手动排序标记文件路径。
+pub fn order_marker(path: &Path) -> PathBuf {
+    path.with_extension("order")
+}
+
+/// 手动排序序号；无标记或标记损坏时返回 0。
+pub fn read_order(path: &Path) -> u64 {
+    std::fs::read_to_string(order_marker(path))
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// 写入手动排序序号；0 表示清除标记，回到未排序。
+pub fn set_order(path: &Path, order: u64) -> Result<(), String> {
+    let marker = order_marker(path);
+    if order > 0 {
+        return std::fs::write(&marker, order.to_string())
+            .map_err(|error| format!("写入排序标记失败（{}）：{error}", marker.display()));
+    }
+    match std::fs::remove_file(&marker) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("删除排序标记失败（{}）：{error}", marker.display())),
     }
 }
 
@@ -358,6 +419,7 @@ mod tests {
         assert!(is_archived(&path));
         let meta = scan(&path, "w", "/tmp/p").expect("扫描");
         assert!(meta.archived);
+        assert!(!meta.pinned);
         set_archived(&path, false).expect("取消归档");
         assert!(!is_archived(&path));
     }

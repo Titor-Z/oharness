@@ -34,10 +34,24 @@
     onRenameCancel: () => void;
     /** 归档 / 取消归档。 */
     onArchive: () => void;
+    /** 置顶 / 取消置顶。 */
+    onPin: () => void;
     /** 复制 Session ID。 */
     onCopyId: () => void;
     /** 删除会话（日志一并删除，不可恢复）。 */
     onDelete: () => void;
+    /** 是否可拖拽（手动排序模式）。 */
+    draggable?: boolean;
+    /** 拖拽落到本行的哪一侧；null 表示不是当前落点。 */
+    dropSide?: "before" | "after" | null;
+    /** 开始拖本行。 */
+    onDragStart?: () => void;
+    /** 拖过本行；`after` 表示落点在行下半。 */
+    onDragOver?: (after: boolean) => void;
+    /** 拖拽结束（含取消）。 */
+    onDragEnd?: () => void;
+    /** 在本行上释放。 */
+    onDrop?: () => void;
   }
 
   let {
@@ -51,9 +65,19 @@
     onRename,
     onRenameCancel,
     onArchive,
+    onPin,
     onCopyId,
     onDelete,
+    draggable = false,
+    dropSide = null,
+    onDragStart,
+    onDragOver,
+    onDragEnd,
+    onDrop,
   }: Props = $props();
+
+  /** 本行是否正被拖拽（用于半透明）。 */
+  let dragging = $state(false);
 
   /** 菜单是否展开。 */
   let menuOpen = $state(false);
@@ -114,6 +138,13 @@
     onArchive();
   }
 
+  /** 菜单项：置顶或取消置顶。 */
+  function pickPin(event: MouseEvent): void {
+    event.stopPropagation();
+    menuOpen = false;
+    onPin();
+  }
+
   /** 菜单项：复制会话 id。 */
   function pickCopyId(): void {
     menuOpen = false;
@@ -146,13 +177,45 @@
       class="row"
       class:active
       class:archived
+      class:dragging
+      class:drop-before={dropSide === "before"}
+      class:drop-after={dropSide === "after"}
+      {draggable}
       role="button"
       tabindex="0"
       aria-current={active ? "true" : undefined}
       onclick={onOpen}
       onkeydown={onRowKeyDown}
+      ondragstart={(event) => {
+        event.dataTransfer?.setData("text/plain", meta.id);
+        event.dataTransfer?.setData("application/x-oharness-session", meta.id);
+        if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = "move";
+        dragging = true;
+        onDragStart?.();
+      }}
+      ondragover={(event) => {
+        if (!draggable) return;
+        event.preventDefault();
+        if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "move";
+        const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        onDragOver?.(event.clientY > box.top + box.height / 2);
+      }}
+      ondrop={(event) => {
+        if (!draggable) return;
+        event.preventDefault();
+        dragging = false;
+        onDrop?.();
+      }}
+      ondragend={() => {
+        dragging = false;
+        onDragEnd?.();
+      }}
     >
-      <span class="slot"></span>
+      <span class="slot">
+        {#if meta.pinned}
+          <Icon glyph="pin-outline" size={12} />
+        {/if}
+      </span>
       <span class="title">{meta.title}</span>
       {#if !blank}
         <span class="resting">
@@ -181,6 +244,15 @@
           >
             <Icon glyph={archived ? "unarchive-outline" : "archive-outline"} size={14} />
           </button>
+          <button
+            type="button"
+            class="action"
+            class:pinned={meta.pinned}
+            aria-label={meta.pinned ? "取消置顶" : "置顶会话"}
+            onclick={pickPin}
+          >
+            <Icon glyph={meta.pinned ? "pin-fill" : "pin-outline"} size={14} />
+          </button>
         </span>
       {/if}
     </div>
@@ -190,6 +262,10 @@
           <Icon glyph="edit-outline" size={14} />
           <span class="item-label">重命名</span>
           <span class="kbd">⌥⌘G</span>
+        </button>
+        <button type="button" class="item" role="menuitem" onclick={pickPin}>
+          <Icon glyph="pin-outline" size={14} />
+          <span class="item-label">{meta.pinned ? "取消置顶" : "置顶会话"}</span>
         </button>
         <button type="button" class="item" role="menuitem" onclick={pickCopyId}>
           <Icon glyph="copy-outline" size={14} />
@@ -215,6 +291,7 @@
   }
 
   .row {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -233,6 +310,8 @@
     color: var(--dsw-alias-label-primary);
     text-align: left;
     cursor: pointer;
+    /* 行可拖：禁掉文本选择，否则拽行会变成拉选框。 */
+    user-select: none;
   }
 
   @media (hover: hover) {
@@ -254,6 +333,30 @@
   .row:focus-visible {
     outline: 2px solid var(--dsw-alias-border-selected);
     outline-offset: -2px;
+  }
+
+  /* 正在拖的行半透明；落点用一条品牌色短线标出插入位。 */
+  .row.dragging {
+    opacity: 0.4;
+  }
+
+  .row.drop-before::before,
+  .row.drop-after::after {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--dsw-alias-border-selected);
+    content: "";
+  }
+
+  .row.drop-before::before {
+    top: -1px;
+  }
+
+  .row.drop-after::after {
+    bottom: -1px;
   }
 
   .slot {
@@ -325,6 +428,11 @@
 
   .action.open {
     color: var(--dsw-alias-label-primary);
+  }
+
+  /* 已置顶：图标用品牌色，已置顶状态在行上也能看出来。 */
+  .action.pinned {
+    color: var(--dsw-alias-state-business-primary);
   }
 
   @media (hover: hover) {

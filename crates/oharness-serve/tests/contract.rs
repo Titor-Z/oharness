@@ -92,3 +92,19 @@ fn tool_end_serializes_to_agreed_shape() {
         r#"{"kind":"toolEnd","id":"c1","name":"bash","isError":false,"output":"a.txt"}"#
     );
 }
+
+#[test]
+fn commands_list_has_stable_shape() {
+    let value = oharness_serve::commands_api::list().expect("目录应可读");
+    let commands = value["commands"].as_array().expect("commands 应为数组");
+    let model = commands
+        .iter()
+        .find(|row| row["name"] == "model")
+        .expect("应内置 model 指令");
+    assert_eq!(model["kind"], "model");
+    assert_eq!(model["aliases"][0], "模型");
+    assert!(model["title"].is_string());
+    assert!(model["description"].is_string());
+    assert!(commands.iter().any(|row| row["name"] == "compact"));
+    assert!(value["skills"].is_array());
+}

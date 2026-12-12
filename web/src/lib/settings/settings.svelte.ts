@@ -6,6 +6,7 @@
  */
 
 import { COLLAPSE_TIMINGS, FOLDED_REPLIES, TRANSCRIPT_MODES } from "@/lib/conversation/presentation";
+import type { CommandLabelMode } from "@/lib/conversation/presentation";
 import type { CollapseTiming, FoldedReplies, TranscriptMode } from "@/lib/conversation/presentation";
 
 export type ThemePreference = "light" | "dark" | "system";
@@ -50,10 +51,22 @@ export const settings = $state({
   collapse: "completion" as CollapseTiming,
   /** 收起后显示的回复，值为 `FoldedReplies`。 */
   foldedReplies: "all" as FoldedReplies,
+  /** `/` 菜单里命令名的显示方式。 */
+  commandLabels: "both" as CommandLabelMode,
   /** 新会话默认思考档；已有会话用会话自己的档。 */
   thinking: "low",
   /** 新任务默认的 Agent 预设 id。 */
   defaultPreset: "standard",
+  /** 左栏分组方式：按工作区 / 按工作区树 / 单列表。 */
+  groupBy: "workspace" as "workspace" | "tree" | "flat",
+  /** 左栏排序方式；`manual` 时可以直接拖行改顺序。 */
+  orderBy: "updated" as "updated" | "manual",
+  /** 左栏归档筛选：隐藏 / 全部 / 仅已归档。 */
+  archivedFilter: "hide" as "hide" | "all" | "only",
+  /** 左栏每组默认显示的会话条数，点「展开其余」每次再加载同样条数。 */
+  sessionRows: 15,
+  /** 当前工作区路径；新建会话落在它里面。 */
+  currentWorkspace: "",
   /** 左栏工作区分组是否展开。 */
   workspaceOpen: true,
 });

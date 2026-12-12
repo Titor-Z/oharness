@@ -9,6 +9,8 @@ use std::sync::RwLock;
 
 use serde_json::Value;
 
+use crate::compaction;
+use crate::event::CompactionDetails;
 use crate::event::ContentBlock;
 use crate::event::Message;
 use crate::event::NewSession;
@@ -53,6 +55,8 @@ pub struct AgentConfig {
     pub mcp_tools: Vec<crate::capabilities::mcp::ToolSchema>,
     /// 用户根目录（`~/.oharness`），技能与预设从这里读。
     pub home: PathBuf,
+    /// 上下文压缩参数。
+    pub compaction: crate::config::Compaction,
 }
 
 /// 会话当前使用的 provider 与思考档；切换只改这里，从下一次请求生效。
@@ -331,9 +335,20 @@ impl Agent {
         let mut decode_millis = 0u64;
         let mut decode_tokens = 0u64;
 
+        // 阈值预检：只在开关打开时按估算量主动压缩，默认关闭。
+        if self.config.compaction.enabled {
+            let window = self.snapshot().provider.context_window;
+            if compaction::context_tokens(&self.entries) > self.config.compaction.threshold(window)
+            {
+                let _ = self.compact(None, cancelled);
+            }
+        }
+
         // 不设步数上限：交互式会话由人随时打断，循环开销按请求计费。
         #[allow(clippy::infinite_loop)]
         let mut step = 0usize;
+        // 溢出兜底只做一次：压缩无效就如实报错，不反复烧钱。
+        let mut overflow_retried = false;
         loop {
             if cancelled() {
                 return Err(llm::CANCELLED.to_string());
@@ -360,7 +375,19 @@ impl Agent {
                 on_event(event);
             };
             let completion =
-                llm::stream_completion(provider, &messages, &tools, cancelled, &mut sink)?;
+                match llm::stream_completion(provider, &messages, &tools, cancelled, &mut sink) {
+                    Ok(value) => value,
+                    // 供应商报上下文溢出：无论开关如何都兜底压一次，再重试同一步。
+                    Err(error)
+                        if compaction::is_overflow(&error) && !overflow_retried && !cancelled() =>
+                    {
+                        overflow_retried = true;
+                        self.compact(None, cancelled)?;
+                        step -= 1;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
             let completed = now_millis().parse::<u64>().unwrap_or(step_start);
             llm_millis += completed.saturating_sub(step_start);
             if let Some(first) = first_token {
@@ -452,6 +479,75 @@ impl Agent {
                 })?;
             }
         }
+    }
+
+    /// 执行一次压缩并把结果写成事件。
+    ///
+    /// 失败时不写事件（宁可不压缩，也不留一条坏记录）。
+    /// @param focus 用户希望重点保留的内容；没有时按默认格式。
+    pub fn compact(
+        &mut self,
+        focus: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<compaction::Outcome, String> {
+        let runtime = self.snapshot();
+        let provider = runtime.provider.clone();
+        let system_prompt = render_sections(&system_sections(&self.config, &runtime));
+        let tool_names = tool_names_for(&runtime.tools);
+        let extra = mcp_definitions(&self.config.mcp_tools);
+        let tools = render_tools(
+            &assemble_tools(&tool_names, &extra),
+            provider.compat.supports_strict_mode(),
+        );
+        let outcome = compaction::compact(
+            &self.entries,
+            &self.config.compaction,
+            &provider,
+            &system_prompt,
+            &tools,
+            focus,
+            cancelled,
+        )
+        .map_err(|failure| failure.message().to_string())?;
+        let entry = SessionEntry::Compaction {
+            timestamp: now_millis(),
+            summary: outcome.summary.clone(),
+            keep_from: outcome.plan.keep_from,
+            shadowed: crate::event::ShadowedRange {
+                from: outcome.plan.shadowed.0,
+                to: outcome.plan.shadowed.1,
+            },
+            tokens_before: outcome.plan.tokens_before,
+            tokens_after: outcome.plan.tokens_after,
+            provider: provider.provider_id.clone(),
+            model: provider.model.clone(),
+            usage: outcome.usage.clone(),
+            cache: outcome.cache.as_str().to_string(),
+            details: CompactionDetails {
+                read_files: outcome.details.read_files.clone(),
+                modified_files: outcome.details.modified_files.clone(),
+            },
+        };
+        self.log.append(&entry)?;
+        self.entries.push(entry);
+        Ok(outcome)
+    }
+
+    /// 追加一条指令结果事件。只进日志与回放，不进模型请求。
+    pub fn record_command(
+        &self,
+        name: &str,
+        input: &str,
+        status: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        self.log.append(&SessionEntry::Command {
+            timestamp: now_millis(),
+            name: name.to_string(),
+            input: input.to_string(),
+            status: status.to_string(),
+            text: text.to_string(),
+        })
     }
 
     /// 统计各部分字符数，供 token 分摊使用。
@@ -656,6 +752,8 @@ pub fn binding_from(entries: &[SessionEntry]) -> Option<Binding> {
             }
             SessionEntry::Message { .. } => {}
             SessionEntry::PolicyChange { .. } => {}
+            SessionEntry::Command { .. } => {}
+            SessionEntry::Compaction { .. } => {}
             SessionEntry::Session { .. } => {}
         }
     }

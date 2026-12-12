@@ -5,9 +5,31 @@
 
 use crate::event::{Message, SessionEntry};
 
+/// 取最后一次压缩的起点与摘要：更早的压缩都被它吸收。
+///
+/// 返回的起点是事件下标（含），调用方从那里开始取消息；摘要本身作为
+/// 第一条 user 消息插在系统提示词之后。
+pub fn effective_start(entries: &[SessionEntry]) -> Option<(usize, &str)> {
+    entries
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, entry)| match entry {
+            SessionEntry::Compaction {
+                keep_from, summary, ..
+            } if *keep_from <= index => Some((*keep_from, summary.as_str())),
+            _ => None,
+        })
+}
+
 /// 按日志顺序取出全部消息。
 pub fn derive_messages(entries: &[SessionEntry]) -> Vec<&Message> {
+    let start = effective_start(entries)
+        .map(|(start, _)| start)
+        .unwrap_or(0);
     entries
+        .get(start..)
+        .unwrap_or_default()
         .iter()
         .filter_map(|entry| match entry {
             SessionEntry::Message { message, .. } => Some(message),

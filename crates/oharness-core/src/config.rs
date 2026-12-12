@@ -88,19 +88,60 @@ fn default_port() -> u16 {
 }
 
 /// agent 运行参数。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Agent {
     /// 工具审批策略。
     #[serde(default)]
     pub policy: Policy,
+    /// 上下文压缩。
+    #[serde(default)]
+    pub compaction: Compaction,
 }
 
-impl Default for Agent {
-    fn default() -> Agent {
-        Agent {
-            policy: Policy::default(),
+/// 上下文压缩参数。
+///
+/// 默认关闭：日常会话靠缓存命中，压缩只在接近上下文窗口或供应商报溢出时才值得付。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Compaction {
+    /// 是否启用。默认关闭，溢出时仍会兜底压一次。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 预留量：估算 token 超过「窗口 - 预留」时触发。
+    #[serde(default = "default_reserve_tokens")]
+    pub reserve_tokens: u64,
+    /// 保留的最近 token 量：压缩后这段时间的原文逐字保留。
+    #[serde(default = "default_keep_recent_tokens")]
+    pub keep_recent_tokens: u64,
+}
+
+/// 默认预留量。
+fn default_reserve_tokens() -> u64 {
+    16_384
+}
+
+/// 默认保留量。
+fn default_keep_recent_tokens() -> u64 {
+    20_000
+}
+
+impl Default for Compaction {
+    fn default() -> Compaction {
+        Compaction {
+            enabled: false,
+            reserve_tokens: default_reserve_tokens(),
+            keep_recent_tokens: default_keep_recent_tokens(),
         }
+    }
+}
+
+impl Compaction {
+    /// 触发阈值：窗口减去预留，至少留一成窗口。
+    /// @param context_window 模型上下文窗口。
+    pub fn threshold(&self, context_window: u64) -> u64 {
+        let reserve = self.reserve_tokens.min(context_window / 2);
+        context_window.saturating_sub(reserve)
     }
 }
 
@@ -156,6 +197,20 @@ fn default_pricing() -> String {
     "~/.pi/model-pricing.json".to_string()
 }
 
+/// 工作区登记项。
+///
+/// 只登记用户希望在左栏看到的工作目录；移除登记不删除磁盘目录，也不删除会话，
+/// 那些会话会掉进左栏的「未分组」。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceEntry {
+    /// 绝对路径。
+    pub path: String,
+    /// 显示名；省略时取目录名。
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 /// 全局配置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -181,6 +236,9 @@ pub struct Config {
     /// 供应商覆盖与新增。
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderPatch>,
+    /// 左栏登记的工作区。
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceEntry>,
 }
 
 /// 默认供应商。
@@ -203,6 +261,7 @@ impl Default for Config {
             agent: Agent::default(),
             paths: Paths::default(),
             providers: BTreeMap::new(),
+            workspaces: Vec::new(),
         }
     }
 }

@@ -68,6 +68,8 @@
   const turns = $derived.by(() => {
     const out: Turn[] = [];
     for (const message of conversation.messages) {
+      // 指令与压缩留痕暂不进轮次分组，避免被当成过程行。
+      if (message.role !== "user" && message.role !== "assistant") continue;
       if (message.role === "user") {
         out.push({ user: message, steps: [] });
         continue;
@@ -325,7 +327,9 @@
     container-type: inline-size;
   }
 
-  /* 全出血滚动区：横向内边距为 0，正文列靠自身 `margin: 0 auto` 居中。
+  /* 滚动区：宽的时候正文列靠自身 `margin: 0 auto` 居中，两侧留白由剩余空间自然给出；
+     窄的时候（如右侧栏打开后）列宽被压到 `clamp` 下限以下，这里 16px 的横向内边距
+     就是正文与面板边缘的最后一道留白，避免文字硬贴边。
      2px 是产品统一的滚动条偏移（同 dsh `ConversationRoot` 的 `.scrollBody`），
      让滚动条离开列边缘一点点而不是硬贴。 */
   .scroll {
@@ -333,7 +337,10 @@
     flex: 1 1 auto;
     margin-right: 2px;
     overflow-y: auto;
-    padding: 16px 0;
+    /* 顶部留出顶栏高度、底部留出悬浮输入区高度：正文滚过时从两块玻璃背后穿过，
+       静止时首尾消息都不会被压住。 */
+    padding: calc(16px + var(--header-reserve, 0px)) 16px
+      calc(16px + var(--composer-reserve, 0px));
   }
 
   /* 消息列：与 composer 同轴居中，宽度是 dsh 的共享内容轴。 */

@@ -310,6 +310,7 @@ impl Sessions {
             path.clone(),
             session_meta::title_marker(&path),
             session_meta::archive_marker(&path),
+            session_meta::order_marker(&path),
         ] {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -374,6 +375,70 @@ impl Sessions {
         };
         meta.map(|meta| json!(meta))
             .ok_or_else(|| format!("会话不存在：{id}"))
+    }
+
+    /// 置顶或取消置顶。
+    pub fn set_pin(&self, id: &str, pinned: bool) -> Result<Value, String> {
+        let meta = match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.set_pinned(id, pinned)?,
+                None => fallback_pin(&self.root, id, pinned)?,
+            },
+            Err(_) => return Err("索引锁不可用".to_string()),
+        };
+        meta.map(|meta| json!(meta))
+            .ok_or_else(|| format!("会话不存在：{id}"))
+    }
+
+    /// 手动排序：按传入的 id 顺序重写序号。
+    pub fn reorder(&self, ids: &[String]) -> Result<Value, String> {
+        let metas = match self.index.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(index) => index.reorder(ids)?,
+                None => fallback_reorder(&self.root, ids)?,
+            },
+            Err(_) => return Err("索引锁不可用".to_string()),
+        };
+        Ok(json!(metas))
+    }
+
+    /// 手动压缩上下文。
+    ///
+    /// 结果无论成败都写一条指令事件进日志，回放时能看到压缩发生过。
+    /// @param id 会话 id。
+    /// @param focus 希望重点保留的内容。
+    pub fn compact(&self, id: &str, focus: Option<&str>) -> Result<Value, String> {
+        let state = self.ensure(id)?;
+        let mut agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
+        let epoch = CANCEL_EPOCH.load(Ordering::SeqCst);
+        let cancelled = || CANCEL_EPOCH.load(Ordering::SeqCst) != epoch;
+        let outcome = match agent.compact(focus, &cancelled) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                agent.record_command("compact", focus.unwrap_or_default(), "error", &error)?;
+                let path = agent.log_path().to_path_buf();
+                drop(agent);
+                self.refresh(&path);
+                return Err(error);
+            }
+        };
+        let text = format!(
+            "上下文已压缩：{} → {} token（缓存 {}）",
+            outcome.plan.tokens_before,
+            outcome.plan.tokens_after,
+            outcome.cache.as_str()
+        );
+        agent.record_command("compact", focus.unwrap_or_default(), "ok", &text)?;
+        let path = agent.log_path().to_path_buf();
+        drop(agent);
+        self.refresh(&path);
+        Ok(json!({
+            "text": text,
+            "tokensBefore": outcome.plan.tokens_before,
+            "tokensAfter": outcome.plan.tokens_after,
+            "cache": outcome.cache.as_str(),
+            "cacheReason": outcome.cache_reason,
+        }))
     }
 
     /// 切换模型；从下一次请求生效。
@@ -688,6 +753,7 @@ impl Sessions {
             preset_section: preset.section.clone(),
             mcp_tools: preset.mcp_tools.clone(),
             home: oharness_core::config::home(),
+            compaction: config.agent.compaction.clone(),
         })
     }
 
@@ -860,6 +926,45 @@ fn history(entries: &[SessionEntry]) -> Value {
     // 上一条消息的时刻；旧日志没有 `timing` 时用它当作该步的发起时刻。
     let mut previous = 0u64;
     for entry in entries {
+        // 指令与压缩不进模型请求，但要在对话里留痕。
+        match entry {
+            SessionEntry::Command {
+                timestamp,
+                name,
+                text,
+                status,
+                input,
+            } => {
+                messages.push(json!({
+                    "role": "command",
+                    "name": name,
+                    "text": text,
+                    "input": input,
+                    "status": status,
+                    "time": timestamp.parse::<u64>().unwrap_or(0),
+                }));
+                continue;
+            }
+            SessionEntry::Compaction {
+                timestamp,
+                summary,
+                tokens_before,
+                tokens_after,
+                cache,
+                ..
+            } => {
+                messages.push(json!({
+                    "role": "compaction",
+                    "text": summary,
+                    "time": timestamp.parse::<u64>().unwrap_or(0),
+                    "tokensBefore": tokens_before,
+                    "tokensAfter": tokens_after,
+                    "cache": cache,
+                }));
+                continue;
+            }
+            _ => {}
+        }
         let SessionEntry::Message { timestamp, message } = entry else {
             continue;
         };
@@ -1034,6 +1139,30 @@ fn fallback_rename(root: &Path, id: &str, title: &str) -> Result<Option<SessionM
         },
     )?;
     Ok(Some(session_meta::scan(&path, &key, &workspace_path)?))
+}
+
+/// 索引不可用时的置顶。
+fn fallback_pin(root: &Path, id: &str, pinned: bool) -> Result<Option<SessionMeta>, String> {
+    let Some((path, key, workspace_path)) = sessions::find_log(root, id)? else {
+        return Ok(None);
+    };
+    session_meta::set_pinned(&path, pinned)?;
+    Ok(Some(session_meta::scan(&path, &key, &workspace_path)?))
+}
+
+/// 索引不可用时的手动排序。
+fn fallback_reorder(root: &Path, ids: &[String]) -> Result<Vec<SessionMeta>, String> {
+    let mut updated = Vec::new();
+    let mut next = 1;
+    for id in ids {
+        let Some((path, key, workspace_path)) = sessions::find_log(root, id)? else {
+            continue;
+        };
+        session_meta::set_order(&path, next)?;
+        next += 1;
+        updated.push(session_meta::scan(&path, &key, &workspace_path)?);
+    }
+    Ok(updated)
 }
 
 /// 索引不可用时的归档。

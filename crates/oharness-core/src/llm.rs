@@ -44,6 +44,10 @@ pub struct ProviderConfig {
     pub levels: Vec<crate::model::Effort>,
     /// 模型声明的默认档。
     pub default_level: Option<String>,
+    /// 前缀缓存保留时长（毫秒）；0 表示该供应商不缓存。
+    pub cache_ttl_millis: u64,
+    /// 模型的上下文窗口。
+    pub context_window: u64,
 }
 
 impl ProviderConfig {
@@ -79,6 +83,8 @@ impl ProviderConfig {
             headers,
             levels: resolved.model.levels.clone(),
             default_level: resolved.model.default_level.clone(),
+            cache_ttl_millis: resolved.provider.cache_ttl_seconds.saturating_mul(1000),
+            context_window: resolved.model.context_window,
         })
     }
 }
@@ -105,9 +111,18 @@ impl Completion {
 /// 把会话事件转换成 provider 的 `messages` 数组。
 ///
 /// 会话内的 system 消息不发送：系统提示词由请求体单独提供。
+/// 发生过压缩时，摘要作为第一条 user 消息插在系统提示词之后，
+/// 其后只取保留区间内的消息；早于保留起点的消息不再进入请求。
 pub fn build_messages(entries: &[SessionEntry], system_prompt: &str) -> Vec<Value> {
     let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
-    for entry in entries {
+    let (start, summary) = match crate::history::effective_start(entries) {
+        Some((start, summary)) => (start, Some(summary)),
+        None => (0, None),
+    };
+    if let Some(text) = summary {
+        messages.push(json!({ "role": "user", "content": text }));
+    }
+    for entry in entries.get(start..).unwrap_or_default() {
         let SessionEntry::Message { message, .. } = entry else {
             continue;
         };
@@ -611,6 +626,8 @@ mod tests {
                 .map(|model| model.levels.clone())
                 .unwrap_or_default(),
             default_level: None,
+            cache_ttl_millis: crate::cache::DEFAULT_CACHE_TTL_MILLIS,
+            context_window: 128_000,
         };
         let messages = json!([{ "role": "user", "content": "hi" }]);
         let tools = json!([{ "type": "function", "function": { "name": "read" } }]);
@@ -650,6 +667,8 @@ mod effort_tests {
             headers: BTreeMap::new(),
             levels: levels.iter().map(|level| Effort::level(level)).collect(),
             default_level: None,
+            cache_ttl_millis: crate::cache::DEFAULT_CACHE_TTL_MILLIS,
+            context_window: 128_000,
         }
     }
 

@@ -379,3 +379,25 @@
 - 迁移口径：`composition` 是本次新加的日志字段，旧会话没有。旧会话仍显示环与百分比（总量可从 `usage.input` 得到），但点开面板只有标题与整条进度条，不列三段，避免出现三条 0。dsh 同样在 `breakdown === undefined` 时省略行。
 - 校验：`oh-1797014201018-5e3a`（8 轮 171 步、无 `timing`）第一片现为按钮，点开 `会话统计　8 轮 171 步`，`aria-expanded=true`，点外部收起；同会话环读 `12%`，面板 `上下文已用 12%　~118K / 1M`。`svelte-check` 0/0、`vite build` 通过。
 - 补齐（同一议题续）：卡片要显示 dsh 那四行（`模型用时` / `工具调用用时` / `首 token 平均（TTFT）` / `输出速度（TPS）`）。旧日志没有 `timing`，故在 `sessions_api::history` 里按日志顺序回填——该步的 `start` 取上一条消息的时刻（用户消息或上一次工具结果的时刻），`completed` 取助手消息时刻，`firstToken` 留空；工具调用的 `callTime` 缺失时取承载该调用的助手消息时刻（`resultTime` 本就是工具结果条目的时刻）。因此旧会话能给出模型用时与工具用时，TTFT 与 TPS 仍然缺席——首 token 时刻当时没有落库，不拿总耗时倒推冒充。新轮次（`timing` 已入库）四行齐全。
+
+### 议题三十四：弹出菜单「当前选中项」对勾不可见（TL20261213T034629）
+
+- 现象：composer 内的模型 / 思考档 / 权限面板与左栏「视图选项」菜单，选中行只见文案、行尾没有对勾；左栏菜单此前把勾放在行首，同样看不到。
+- 排查顺序：先确认节点是否存在（Vite 转译后的模板里 `.mark` 与内联 `CheckMark` 都在，`svelte-check` 干净），再用 CDP 打开真实页面量计算样式，`getComputedStyle(mark).visibility` 为 `hidden`——节点在、尺寸正常（16×16）、`color` 为品牌色、`path` 的 `stroke` 也对，唯独不可见。
+- 根因：`lib/ui/checkbox/checkbox.css` 是普通全局样式表，里面两条裸选择器 `.mark { position: absolute; inset: 0; visibility: hidden; … }` 与 `.dash { … }` 供复选框内部标记使用。组件里的 `.mark.svelte-*` 只声明了 `display / width / height / color`，没有声明 `visibility`，于是全局那条 `hidden` 生效，全站所有菜单的勾槽一起被按掉。教训：跨组件复用的类名（`mark`、`dash`、`item`、`name`）不得出现在全局样式表里，必须挂着宿主类（`.checkbox .mark`）。
+- 修正一：`checkbox.css` 的两条规则收窄为 `.checkbox .mark` / `.checkbox .dash`，`input:checked + .mark` 的兄弟关系不变。
+- 修正二（用户要求的位置）：左栏「视图选项」菜单的勾从行首 16px 槽移到行尾，与三个 composer 面板对齐；未选中行保留同宽占位，文字右端不错位。
+- 修正三（用户要求的观感）：选中行整条文案也上品牌色（`font-weight: 500`），左栏菜单与三个 composer 面板统一；`thinking` 档的 `wire` 与权限的 `hint` 不染色。
+- 修正四：`ui/select/Select.svelte` 的选中勾原用精灵图 `check-outline`（`CheckMark.svelte` 的记录里已写明该字形经 `<use>` 画不出来），改为同源的内联 `CheckMark`。
+- 实测（CDP，127.0.0.1:5173，暗色）：左栏菜单三项选中行文字 `rgb(122,170,255)` / 500 / 行尾勾 `visibility: visible`；模型面板 `DeepSeek V4.1 Flash` 同为蓝字加勾（勾右端 x≈1120，行右 1144）；`/thinking` 面板 `low` 蓝字加勾、其余 `rgb(249,250,251)` / 400 无勾；权限面板 `工作区内修改` 蓝字加勾。`svelte-check` 0/0、`vite build` 通过。
+
+### 议题三十五：左栏默认会话条数、展开按钮对齐与手动拖拽排序（TL20261212T195728）
+
+- 现象一：左栏「展开其余 N 个会话」贴着侧栏左缘，会话标题从 38px 起（3px 漆边 + 15px 内边距 + 14px 图标槽 + 6px 间距），两者不齐。修正为把该行左内边距改成 38px；悬停底色仍铺满整行。
+- 现象二：每组默认显示 5 条是写死的常量，用户无法调整。改为通用设置里的「默认会话条数」数字输入框（取值 1–99），存进既有偏好 `oharness.settings`；左栏默认取该值，点一次「展开其余」只多加载一批同样条数，文案里的剩余条数随之递减。
+- 需求三：手动拖拽排序。排序状态放后端而非浏览器缓存，理由是跨设备、跨进程要一致。新增会话标记文件 `<id>.order`（与 `.title` / `.archived` / `.pin` 同族），文件内容是 1 起的序号，`0` 或缺失表示未排序；序号只在同组内比较，跨组重复不冲突。
+- 接口与索引：`Index::reorder(ids)` 按传入顺序写序号并重扫回填索引；索引不可用时走 `fallback_reorder` 直写标记文件；`POST /api/sessions/order` 接收 `{"ids": [...]}`，路由必须排在通用会话动作之前，否则 `order` 会被当成会话 id。删除会话时一并清掉排序标记。
+- 排序口径：`updated` 模式维持置顶在前、同层按最近更新倒序；`manual` 模式完全按序号升序，置顶行同样可拖（用户明确要求），未排序的新会话（序号 0）留在组顶按最近更新排。前端在 drop 时把「当前可见行的新顺序 + 被『展开其余』挡住的旧行」整体写回，避免隐藏行被打乱。
+- 交互：拖拽用原生 HTML5 drag 事件，行 `draggable` 仅在手动模式打开；拖起行半透明，落点用 2px 品牌色短线标出插入在上/下半。行菜单、改名态不参与拖拽。
+- 校验：`cargo test --workspace` 全绿（core 新增 `reorder_survives_rebuild`，共 151）、`cargo fmt --check` 通过、`svelte-check` 0/0；按新规则本轮不跑 `vite build`，构建留待发版。
+- 续（工作区排序与侧栏禁选）：工作区分组同样支持拖动排序，登记顺序即左栏顺序，故 `workspaces_api::normalized` 不再按路径排序（去重保留首次出现的位置，后到的名字覆盖），新增 `POST /api/workspaces/order`（`{"paths": [...]}`，未列到的登记项按原相对顺序附在后）。树模式顺序由目录层级决定，不参与拖动；单列表模式无分组头。侧栏列表区整体 `user-select: none`（输入框单独放开），否则「未分组」与「展开其余」等非行元素仍能被框选，干扰拖拽。`cargo test --workspace` 全绿、`cargo fmt --check` 通过、`svelte-check` 0/0；已重启 debug 版 serve 验证接口返回。

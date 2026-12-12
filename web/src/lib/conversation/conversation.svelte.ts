@@ -188,8 +188,11 @@ export class ConversationStore {
     this.pendingTiming = { llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 };
     this.context = null;
     this.startedAt = 0;
-    this.messages = messages.map((message) => ({
-      role: message.role,
+    // 指令与压缩留痕暂不进入轮次模型，先过滤掉。
+    this.messages = messages
+      .filter((message) => message.role === "user" || message.role === "assistant")
+      .map((message) => ({
+      role: message.role as "user" | "assistant",
       text: message.text,
       thinking: message.thinking ?? "",
       toolCalls: (message.toolCalls ?? []).map((call) => ({

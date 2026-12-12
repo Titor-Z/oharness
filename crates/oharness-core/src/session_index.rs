@@ -203,6 +203,37 @@ impl Index {
         Ok(Some(meta))
     }
 
+    /// 置顶或取消置顶。
+    pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<Option<SessionMeta>, String> {
+        let Some((path, key, workspace_path)) = self.find_log(id)? else {
+            return Ok(None);
+        };
+        crate::session_meta::set_pinned(&path, pinned)?;
+        let meta = scan(&path, &key, &workspace_path)?;
+        self.upsert(&meta)?;
+        Ok(Some(meta))
+    }
+
+    /// 按传入顺序写手动排序序号。
+    ///
+    /// 序号从 1 起，只在同一分组内比较，跨组重复不冲突。找不到的 id 跳过，
+    /// 计数不空跳，保证剩余的序号仍然连续。
+    pub fn reorder(&self, ids: &[String]) -> Result<Vec<SessionMeta>, String> {
+        let mut updated = Vec::new();
+        let mut next = 1;
+        for id in ids {
+            let Some((path, key, workspace_path)) = self.find_log(id)? else {
+                continue;
+            };
+            crate::session_meta::set_order(&path, next)?;
+            next += 1;
+            let meta = scan(&path, &key, &workspace_path)?;
+            self.upsert(&meta)?;
+            updated.push(meta);
+        }
+        Ok(updated)
+    }
+
     /// 删除一份索引文档。
     pub fn remove(&self, id: &str) -> Result<bool, String> {
         self.db
@@ -386,6 +417,28 @@ mod tests {
         index.set_archived("oh-1", false).expect("取消归档");
         let visible = index.list(Some(&key), false).expect("列表");
         assert_eq!(visible.len(), 2);
+    }
+
+    #[test]
+    fn reorder_survives_rebuild() {
+        let (root, _key) = fixture("reorder");
+        let index = Index::open(&root).expect("打开索引");
+        index.rebuild(&root).expect("重建");
+        let updated = index
+            .reorder(&["oh-1".to_string(), "oh-2".to_string()])
+            .expect("排序");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[0].order, 1);
+        assert_eq!(updated[1].order, 2);
+        index.rebuild(&root).expect("再次重建");
+        let items = index.list(None, true).expect("列表");
+        let first = items.iter().find(|item| item.id == "oh-1").expect("应存在");
+        assert_eq!(first.order, 1);
+        index.reorder(&["oh-1".to_string()]).expect("清除其它行");
+        index.reorder(&["oh-2".to_string()]).expect("重新排序");
+        let items = index.list(None, true).expect("列表");
+        let second = items.iter().find(|item| item.id == "oh-2").expect("应存在");
+        assert_eq!(second.order, 1);
     }
 
     #[test]

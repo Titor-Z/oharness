@@ -281,6 +281,7 @@ fn run_agent(args: &[String], flags: &HashMap<String, String>) -> ExitCode {
         preset_section: String::new(),
         mcp_tools: Vec::new(),
         home: oharness_core::config::home(),
+        compaction: load_compaction(),
         // 命令行规则来自 TOML 或 `--allow-all`，不属于三档策略。
         policy_name: match flags.contains_key("allow-all") {
             true => "full-access".to_string(),
@@ -463,6 +464,14 @@ fn run_config_import_pi(flags: &HashMap<String, String>) -> ExitCode {
 }
 
 /// 加载审批策略：--allow-all 全放行，--policy 读文件，否则只读自动。
+/// 读取配置里的压缩参数；配置读不到时用默认值（默认关闭）。
+fn load_compaction() -> oharness_core::config::Compaction {
+    match oharness_core::config::Config::load() {
+        Ok(config) => config.agent.compaction,
+        Err(_) => oharness_core::config::Compaction::default(),
+    }
+}
+
 fn load_policy(flags: &HashMap<String, String>) -> Policy {
     if flags.contains_key("allow-all") {
         return Policy::permissive();

@@ -36,9 +36,35 @@
 
   /** 输入框上方模式 chip 的文案跟随会话绑定的预设。 */
   const presetName = $derived(presets.find(presetId)?.name ?? "标准模式");
+
+  /** 悬浮输入区根元素；用于量它的高度，给转录区留出等高的底部空白。 */
+  let dock = $state<HTMLDivElement | null>(null);
+
+  /** 悬浮输入区高度（px）；转录区底部按它留白，内容才不会被压在输入框下面。 */
+  let dockHeight = $state(0);
+
+  /** 顶栏根元素；用于量它的高度，给正文顶部留出等高空白（正文从玻璃背后滚过）。 */
+  let header = $state<HTMLElement | null>(null);
+
+  /** 顶栏高度（px）；空会话 40、有会话 76，窄宽下 tab 换行会更高。 */
+  let headerHeight = $state(0);
+
+  $effect(() => {
+    if (dock === null || header === null) return;
+    const observer = new ResizeObserver(() => {
+      dockHeight = dock?.offsetHeight ?? 0;
+      headerHeight = header?.offsetHeight ?? 0;
+    });
+    observer.observe(dock);
+    observer.observe(header);
+    return () => observer.disconnect();
+  });
 </script>
 
-<div class="flex h-full flex-col bg-surface">
+<div
+  class="relative flex h-full flex-col bg-surface"
+  style="--composer-reserve: {dockHeight}px; --header-reserve: {headerHeight}px"
+>
   <!--
     会话头：两行。几何取自 dsh `ConversationRoot.module.css` 的 `.header`：
     最小高 76、内边距 10 28 0 20、底边 0.5px `border-l3`；行一 30 高（标题 +
@@ -46,7 +72,13 @@
     激活态业务蓝 + 2px 下划线）。空会话时 dsh 收起标题与 tab（`headerBlank`），
     只剩 40 高的一行。
   -->
-  <header class="header" class:blank={conversation.messages.length === 0} data-window-drag>
+  <header
+    class="header"
+    class:blank={conversation.messages.length === 0}
+    class:glass-bar={conversation.messages.length > 0}
+    bind:this={header}
+    data-window-drag
+  >
     <div class="title-row">
       {#if conversation.messages.length > 0}
         <span class="crumb-current">{title}</span>
@@ -73,7 +105,10 @@
   </header>
 
   {#if conversation.messages.length === 0}
-    <div class="flex min-h-0 flex-1 items-center justify-center px-4 pb-1">
+    <div
+      class="flex min-h-0 flex-1 items-center justify-center px-4 pb-1"
+      style="padding-top: var(--header-reserve, 0px)"
+    >
       <div
         class="flex w-full flex-col items-stretch gap-3"
         style="max-width: clamp(712px, calc(64% + 32px), 912px)"
@@ -120,15 +155,18 @@
       </div>
     </div>
   {:else}
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div class="relative flex min-h-0 flex-1 flex-col">
       <Transcript />
-      <div class="shrink-0 px-4 pb-4">
-        <div class="mx-auto" style="max-width: clamp(712px, calc(64% + 32px), 912px)">
-          <ComposerCard
-          onSend={(text) => conversation.send(text)}
-          onStop={() => conversation.stop()}
-          busy={conversation.streaming}
-        />
+      <!-- 输入区悬浮在转录区之上：卡片与 HUD 叠在内容上层，底部不留任何外边距。 -->
+      <div class="composer-dock" bind:this={dock}>
+        <div class="composer-dock-inner">
+          <div class="mx-auto w-full" style="max-width: clamp(712px, calc(64% + 32px), 912px)">
+            <ComposerCard
+              onSend={(text) => conversation.send(text)}
+              onStop={() => conversation.stop()}
+              busy={conversation.streaming}
+            />
+          </div>
         </div>
         <Hud />
       </div>
@@ -137,23 +175,59 @@
 </div>
 
 <style>
-  /* dsh 的 ExpandButton 已移出中栏（钉在框架右边缘，见 Shell.svelte），
-     header 右内边距从 28 扩到 44：让「更多」键避开浮在窗口右上角的那枚开关。 */
+  /* 悬浮输入区：绝对定位贴住内容区底部。本身不涂底色，正文从卡片背后穿过。 */
+  .composer-dock {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    /* 空过点只交给卡片与 HUD，滚动条与正文仍能接住点击。 */
+    pointer-events: none;
+  }
+
+  .composer-dock-inner {
+    padding: 0 16px;
+  }
+
+  .composer-dock > :global(*) {
+    pointer-events: auto;
+  }
+
+  /* HUD 单独一栏：通栏实底，把从它背后滚过去的正文遮住。 */
+  .composer-dock > :global(.dock) {
+    background: var(--dsw-alias-bg-base);
+  }
+
+  /* 顶栏：绝对定位贴住中栏顶部，正文从它背后向上滚过去，玻璃才能看到下面的字。
+     空过点与拖动区仍然保留（data-window-drag），只把点击让给下面的正文。
+     dsh 的 ExpandButton 已移出中栏（钉在框架右边缘，见 Shell.svelte），
+     右内边距从 28 扩到 44：让「更多」键避开浮在窗口右上角的那枚开关。 */
   .header {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    /* 高于书签樁（7），低于框架右上角的右栏开关（12），否则会把那枚按钮盖住。 */
+    z-index: 9;
     display: flex;
     flex: none;
     flex-direction: column;
     box-sizing: border-box;
     min-height: 76px;
     padding: 10px 44px 0 20px;
-    border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+    pointer-events: none;
+  }
+
+  /* 只有具控件收回点击，空白处让滚轮穿透到正文。 */
+  .header :global(button) {
+    pointer-events: auto;
   }
 
   /* 空会话：dsh `headerBlank`，只有 40 高的一行、没有分隔线。 */
   .header.blank {
     min-height: 0;
     padding-bottom: 0;
-    border-bottom: none;
   }
 
   .title-row {

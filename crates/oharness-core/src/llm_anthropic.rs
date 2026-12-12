@@ -435,6 +435,8 @@ mod tests {
             headers: Default::default(),
             levels: Default::default(),
             default_level: None,
+            cache_ttl_millis: crate::cache::DEFAULT_CACHE_TTL_MILLIS,
+            context_window: 128_000,
         }
     }
 

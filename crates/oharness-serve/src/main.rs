@@ -11,9 +11,11 @@ use oharness_core::config::Config;
 use oharness_core::sessions;
 use oharness_core::turn_event::TurnEvent;
 use oharness_serve::capabilities_api;
+use oharness_serve::commands_api;
 use oharness_serve::config_api;
 use oharness_serve::contract::OharnessEvent;
 use oharness_serve::sessions_api;
+use oharness_serve::workspaces_api;
 
 use serde_json::Value;
 use serde_json::json;
@@ -222,6 +224,20 @@ fn rename_session(id: &str, body: &[u8]) -> Result<Value, String> {
     sessions_api::global()?.rename(id, title)
 }
 
+/// 手动排序：按传入的 id 顺序重写序号。
+fn reorder_sessions(body: &[u8]) -> Result<Value, String> {
+    let value: Value = serde_json::from_slice(body).unwrap_or_default();
+    let ids: Vec<String> = value
+        .get("ids")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "缺少字段 ids".to_string())?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    sessions_api::global()?.reorder(&ids)
+}
+
 /// 会话动作：切模型、切思考档、归档。
 fn session_action(id: &str, action: &str, body: &[u8]) -> Result<Value, String> {
     let value: Value = serde_json::from_slice(body).unwrap_or_default();
@@ -251,6 +267,14 @@ fn session_action(id: &str, action: &str, body: &[u8]) -> Result<Value, String> 
                 .and_then(Value::as_str)
                 .ok_or_else(|| "缺少字段 policy".to_string())?;
             sessions.switch_policy(id, policy)
+        }
+        "compact" => {
+            let focus = value.get("focus").and_then(Value::as_str);
+            sessions.compact(id, focus)
+        }
+        "pin" => {
+            let pinned = value.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+            sessions.set_pin(id, pinned)
         }
         "archive" => sessions.archive(id, true),
         "unarchive" => sessions.archive(id, false),
@@ -282,8 +306,36 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             sessions_api::cancel_turn();
             reply(&mut stream, &cors, Ok(json!({"cancelled": true})))
         }
+        ("GET", "/api/workspaces") => reply(&mut stream, &cors, workspaces_api::list()),
+        ("POST", "/api/workspaces") => {
+            reply(&mut stream, &cors, workspaces_api::add(&request.body))
+        }
+        ("POST", "/api/workspaces/rename") => {
+            reply(&mut stream, &cors, workspaces_api::rename(&request.body))
+        }
+        ("POST", "/api/workspaces/order") => {
+            reply(&mut stream, &cors, workspaces_api::reorder(&request.body))
+        }
+        ("DELETE", "/api/workspaces") => reply(
+            &mut stream,
+            &cors,
+            match query_value(&request.query, "path") {
+                Some(path) => workspaces_api::remove(&path),
+                None => Err("缺少工作区路径".to_string()),
+            },
+        ),
+        ("GET", "/api/fs/list") => {
+            let path = query_value(&request.query, "path");
+            reply(&mut stream, &cors, workspaces_api::browse(path.as_deref()))
+        }
+        ("POST", "/api/fs/mkdir") => {
+            reply(&mut stream, &cors, workspaces_api::mkdir(&request.body))
+        }
         ("GET", "/api/sessions") => reply(&mut stream, &cors, list_sessions(&request.query)),
         ("POST", "/api/sessions") => reply(&mut stream, &cors, create_session(&request.body)),
+        ("POST", "/api/sessions/order") => {
+            reply(&mut stream, &cors, reorder_sessions(&request.body))
+        }
         ("GET", path) if session_route(path).is_some() => {
             let (id, _) = session_route(path).unwrap_or_default();
             reply(
@@ -323,6 +375,7 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("GET", "/api/providers") => reply(&mut stream, &cors, config_api::providers()),
         ("GET", "/api/models") => reply(&mut stream, &cors, config_api::models()),
         ("GET", "/api/capabilities") => reply(&mut stream, &cors, capabilities_api::list()),
+        ("GET", "/api/commands") => reply(&mut stream, &cors, commands_api::list()),
         ("POST", "/api/skills/disabled") => reply(
             &mut stream,
             &cors,

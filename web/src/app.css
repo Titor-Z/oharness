@@ -13,39 +13,52 @@
 /*
  * 浮层玻璃材质：菜单与下拉共用的单一来源，只在这里定义一次。
  *
- * 参照 Apple HIG 的「材质」与 Liquid Glass：玻璃层不靠底色遮住内容，而是靠模糊、
- * 饱和度、高光与阴影在内容上方立起来。因此 alpha 压得很低（亮 0.30 / 暗 0.20），
- * 让背后的正文能被看见但被模糊成色块，卡片靠 `--glass-sheen` 顶部的掠光与描边立边。
- * 只用于浮在内容上的小卡片。全屏对话框下面压着一层黑色遮罩，半透明底会把遮罩的黑
- * 掺进来算成亮灰，因此对话框保持不透明（见 Modal.svelte）。
+ * 参照 Apple HIG 的「材质」与 Liquid Glass：玻璃层不靠底色遵住内容，而是靠透明度、
+ * 上沿高光、发丝描边与阴影在内容上方立起来。因此 alpha 压得很低（亮 0.12 / 暗 0.16）、
+ * 模糊只做到把字形揉成色块为止（16px），不用满幅渐变—— 渐变在浅底上会显出一条突兀的
+ * 色带，玻璃的「光」只应该在上沿一道发丝高光里。只用于浮在内容上的卡片。
+ * 全屏对话框下面压着一层黑色遮罩，半透明底会把遮罩的黑掺进来算成亮灰，因此对话框保持不透明
+ * （见 Modal.svelte）。
  *
  * 语义名直接写在这里，不再经 `@theme` 别名转发：`--color-x: var(--glass-surface)`
  * 定义在 `:root`，var 会在 `:root` 求值（亮色），再继承下去，暗色的 `body` 覆盖就失效了。
  */
 :root {
-  --color-glass-surface: rgba(252, 253, 254, 0.3);
-  --color-glass-border: rgba(255, 255, 255, 0.55);
-  --glass-sheen: rgba(255, 255, 255, 0.6);
-  --glass-blur: blur(30px) saturate(180%);
+  --color-glass-surface: rgba(255, 255, 255, 0.12);
+  --color-glass-border: rgba(255, 255, 255, 0.65);
+  --glass-sheen: rgba(255, 255, 255, 0.9);
+  --glass-sheen-low: rgba(255, 255, 255, 0.3);
+  --glass-blur: blur(16px) saturate(150%) brightness(1.04);
 }
 
 body[data-ds-dark-theme] {
-  --color-glass-surface: rgba(40, 41, 46, 0.2);
-  --color-glass-border: rgba(255, 255, 255, 0.12);
-  --glass-sheen: rgba(255, 255, 255, 0.08);
-  --glass-blur: blur(30px) saturate(170%);
+  --color-glass-surface: rgba(28, 29, 34, 0.16);
+  --color-glass-border: rgba(255, 255, 255, 0.16);
+  --glass-sheen: rgba(255, 255, 255, 0.22);
+  --glass-sheen-low: rgba(255, 255, 255, 0.06);
+  --glass-blur: blur(16px) saturate(140%);
 }
 
 /* 玻璃面：所有菜单/下拉共用，组件里只保留定位与圆角。 */
 .glass-surface {
   border: 0.5px solid var(--color-glass-border);
   background-color: var(--color-glass-surface);
-  background-image: linear-gradient(180deg, var(--glass-sheen) 0%, transparent 50%);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow:
     var(--dsw-elevation-prominent),
-    inset 0 0.5px 0 var(--glass-sheen);
+    inset 0 0.5px 0 var(--glass-sheen),
+    inset 0 -0.5px 0 var(--glass-sheen-low);
+}
+
+/* 顶栏用同一种玻璃：与输入卡片同一份底色与模糊，但它不「浮」起来（没有投影），
+   只留上沿高光与底边发丝线；背后滚过去的正文会被模糊成色块透上来。 */
+.glass-bar {
+  border-bottom: 0.5px solid var(--color-glass-border);
+  background-color: var(--color-glass-surface);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0.5px 0 var(--glass-sheen);
 }
 
 /*

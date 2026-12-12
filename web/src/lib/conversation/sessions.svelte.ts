@@ -116,6 +116,20 @@ export class SessionsStore {
   }
 
   /**
+   * 置顶或取消置顶。
+   * @param id 会话 id。
+   * @param pinned 是否置顶。
+   */
+  public async setPin(id: string, pinned: boolean): Promise<void> {
+    try {
+      this.patch(await this.client.setPin(id, pinned));
+      this.error = null;
+    } catch (error) {
+      this.error = describe(error);
+    }
+  }
+
+  /**
    * 删除一个会话；当前会话被删则回落到空态。
    * @param id 会话 id。
    */
@@ -129,6 +143,19 @@ export class SessionsStore {
         this.currentId = null;
         this.onOpen?.([]);
       }
+      this.error = null;
+    } catch (error) {
+      this.error = describe(error);
+    }
+  }
+
+  /**
+   * 手动排序：把一组会话按给定顺序写回服务端。
+   * @param ids 该组会话 id，按期望的先后顺序。
+   */
+  public async reorder(ids: string[]): Promise<void> {
+    try {
+      for (const meta of await this.client.reorder(ids)) this.patch(meta);
       this.error = null;
     } catch (error) {
       this.error = describe(error);

@@ -68,6 +68,10 @@ export interface SessionMeta {
   models: SessionModelUsage[];
   /** 是否已归档。 */
   archived: boolean;
+  /** 是否置顶；置顶会话排在本组最前。 */
+  pinned: boolean;
+  /** 手动排序序号，从 1 起；`0` 表示未排序。 */
+  order: number;
   /** 索引文档版本。 */
   schemaVersion: number;
 }
@@ -92,8 +96,8 @@ export interface HistoryToolCall {
 
 /** 从日志回放出来的一条消息（形状取自 `sessions_api.rs` 的 `history`）。 */
 export interface HistoryMessage {
-  /** 角色。 */
-  role: "user" | "assistant";
+  /** 角色。`command` / `compaction` 是本地操作留痕，不进模型请求。 */
+  role: "user" | "assistant" | "command" | "compaction";
   /** 正文。 */
   text: string;
   /** 消息时间，epoch 毫秒。 */
@@ -122,6 +126,16 @@ export interface HistoryMessage {
   } | null;
   /** 该步的上下文构成；旧日志没有。 */
   context?: ContextUsage | null;
+  /** `command` 行的指令名。 */
+  name?: string;
+  /** `command` 行的执行结果：`ok` / `error`。 */
+  status?: string;
+  /** `compaction` 行的压缩前 token。 */
+  tokensBefore?: number;
+  /** `compaction` 行的压缩后 token。 */
+  tokensAfter?: number;
+  /** `compaction` 行的缓存温度。 */
+  cache?: string;
 }
 
 /** 单个会话：摘要 + 历史。 */
@@ -192,6 +206,23 @@ export class SessionsClient {
   public async archive(id: string, archived: boolean): Promise<SessionMeta> {
     const action = archived ? "archive" : "unarchive";
     return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/${action}`);
+  }
+
+  /**
+   * 置顶或取消置顶。
+   * @param id 会话 id。
+   * @param pinned 是否置顶。
+   */
+  public async setPin(id: string, pinned: boolean): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/pin`, { pinned });
+  }
+
+  /**
+   * 手动排序：按传入的 id 顺序重写序号。
+   * @param ids 该组会话 id，按期望的先后顺序。
+   */
+  public async reorder(ids: string[]): Promise<SessionMeta[]> {
+    return request<SessionMeta[]>("POST", "/api/sessions/order", { ids });
   }
 
   /**

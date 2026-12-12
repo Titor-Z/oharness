@@ -77,6 +77,16 @@ export const FOLDED_REPLIES: readonly { id: FoldedReplies; label: string }[] = [
   { id: "final", label: "仅最终回答" },
 ];
 
+/** `/` 菜单里命令名的显示方式。 */
+export type CommandLabelMode = "en" | "zh" | "both";
+
+/** 指令显示偏好：id 与中文文案。 */
+export const COMMAND_LABELS: readonly { id: CommandLabelMode; label: string }[] = [
+  { id: "en", label: "只显示英文" },
+  { id: "zh", label: "只显示中文" },
+  { id: "both", label: "中英文全显示" },
+];
+
 /**
  * 取一档策略。
  * @param mode 展示档位。

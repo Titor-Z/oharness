@@ -4,8 +4,11 @@
 //! 本 crate 不依赖 Tauri，可独立测试。
 
 pub mod agent;
+pub mod cache;
 pub mod capabilities;
 pub mod catalog;
+pub mod command;
+pub mod compaction;
 pub mod config;
 pub mod config_value;
 pub mod db;

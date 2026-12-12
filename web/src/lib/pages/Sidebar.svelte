@@ -2,10 +2,15 @@
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import FishLogo from "@/lib/ui/icons/FishLogo.svelte";
   import SessionRow from "./SessionRow.svelte";
+  import ViewOptionsMenu from "./ViewOptionsMenu.svelte";
   import ConfirmDialog from "@/lib/ui/modal/ConfirmDialog.svelte";
+  import DirectoryDialog from "@/lib/ui/modal/DirectoryDialog.svelte";
+  import InlineEditor from "@/lib/ui/inline-editor/InlineEditor.svelte";
   import type { SessionMeta } from "@/lib/api/sessionsClient";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
-  import { saveSettings, settings } from "@/lib/settings/settings.svelte.ts";
+  import { workspaces, type WorkspaceGroup } from "@/lib/conversation/workspaces.svelte.ts";
+  import { applySettings, settings } from "@/lib/settings/settings.svelte.ts";
+  import { onMount } from "svelte";
 
   /**
    * 左栏。几何取自 deepseek-harness 的 ui-sidebar：
@@ -49,34 +54,184 @@
     searchOpen = false;
   }
 
-  /** 左栏要显示的行：本地待定会话在前，其后是活跃会话，都过一遍搜索词。 */
-  const rows = $derived(
-    [...(sessions.pending === null ? [] : [sessions.pending]), ...sessions.active].filter(
-      (item) => workspaceQuery === "" || item.title.includes(workspaceQuery),
-    ),
-  );
+  /** 分组：按「视图选项」里的分组方式出，搜索词逐组过滤会话标题。 */
+  const groups = $derived(workspaces.groups(workspaceQuery, settings.groupBy));
 
-  /** 已归档的行，同样过一遍搜索词。 */
-  const archivedRows = $derived(
-    sessions.archived.filter(
-      (item) => workspaceQuery === "" || item.title.includes(workspaceQuery),
-    ),
-  );
-
-  /** 工作区分组是否展开；搜索时强制展开，避免搜到却看不见。 */
-  const groupOpen = $derived(settings.workspaceOpen || workspaceQuery !== "");
-
-  /** 当前打开的会话是否落在这个分组里：只有它才把文件夹染成强调色。 */
-  const containsActive = $derived(
-    sessions.currentId !== null &&
-      [sessions.pending, ...sessions.active].some((item) => item?.id === sessions.currentId),
-  );
-
-  /** 折叠/展开工作区分组。 */
-  function toggleGroup(): void {
-    settings.workspaceOpen = !settings.workspaceOpen;
-    saveSettings();
+  /** 每组每次加载的会话条数，也是默认显示的条数。 */
+  function batchSize(): number {
+    return Math.max(1, Math.floor(settings.sessionRows));
   }
+
+  /** 各组当前水位线；不在表里时用设置的默认条数。 */
+  let watermarks = $state<Record<string, number>>({});
+
+  /**
+   * 该组当前要显示几条活跃会话。
+   * @param group 分组。
+   */
+  function limitOf(group: WorkspaceGroup): number {
+    return watermarks[group.key] ?? batchSize();
+  }
+
+  /**
+   * 该组要渲染的活跃会话：先按归档筛选，再按水位线截断。
+   * @param group 分组。
+   */
+  function visibleRows(group: WorkspaceGroup): SessionMeta[] {
+    if (settings.archivedFilter === "only") return [];
+    return group.rows.slice(0, limitOf(group));
+  }
+
+  /**
+   * 该组被水位线挡住的条数。
+   * @param group 分组。
+   */
+  function hiddenCount(group: WorkspaceGroup): number {
+    if (settings.archivedFilter === "only") return 0;
+    return Math.max(0, group.rows.length - limitOf(group));
+  }
+
+  /** 当前被拖拽的会话 id。 */
+  let dragId = $state<string | null>(null);
+  /** 拖拽落点：目标会话与插入在它前/后。 */
+  let dropTarget = $state<{ id: string; after: boolean } | null>(null);
+
+  /** 开始拖一行：非手动排序时顺手切过去，拖完即按拖出来的顺序排。 */
+  function startDrag(id: string): void {
+    dragId = id;
+    if (settings.orderBy === "manual") return;
+    settings.orderBy = "manual";
+    applySettings();
+  }
+
+  /** 拖过某行：只更新落点，不重排。 */
+  function overRow(id: string, after: boolean): void {
+    if (dragId === null || dragId === id) return;
+    dropTarget = { id, after };
+  }
+
+  /** 拖拽结束或取消。 */
+  function endDrag(): void {
+    dragId = null;
+    dropTarget = null;
+  }
+
+  /**
+   * 在目标行上释放：把拖动的会话插到目标前/后，写回整组顺序。
+   * 未渲染的行（被「展开其余」挡住的）按原相对顺序附在最后。
+   * @param group 所在分组。
+   * @param targetId 目标会话 id。
+   * @param after 是否插到目标之后。
+   */
+  function dropOn(group: WorkspaceGroup, targetId: string, after: boolean): void {
+    const dragged = dragId;
+    endDrag();
+    if (dragged === null || dragged === targetId) return;
+    const ids = visibleRows(group)
+      .map((item) => item.id)
+      .filter((id) => id !== dragged);
+    const at = ids.indexOf(targetId);
+    if (at < 0) return;
+    ids.splice(after ? at + 1 : at, 0, dragged);
+    const shown = new Set(ids);
+    const hidden = group.rows.map((item) => item.id).filter((id) => !shown.has(id));
+    void sessions.reorder([...ids, ...hidden]);
+  }
+
+  /** 当前被拖拽的工作区路径。 */
+  let wsDragPath = $state<string | null>(null);
+  /** 工作区落点：目标路径与插入在它前/后。 */
+  let wsDrop = $state<{ path: string; after: boolean } | null>(null);
+
+  /** 工作区行可拖：仅「按工作区」模式且无搜索词时（树模式顺序由目录层级决定）。 */
+  const wsDraggable = $derived(settings.groupBy === "workspace" && workspaceQuery === "");
+
+  /** 开始拖一个工作区。 */
+  function startWsDrag(path: string): void {
+    if (!wsDraggable || path === "") return;
+    wsDragPath = path;
+  }
+
+  /** 拖过某个工作区行：只更新落点。 */
+  function overWs(path: string, after: boolean): void {
+    if (wsDragPath === null || wsDragPath === path) return;
+    wsDrop = { path, after };
+  }
+
+  /** 结束或取消工作区拖拽。 */
+  function endWsDrag(): void {
+    wsDragPath = null;
+    wsDrop = null;
+  }
+
+  /**
+   * 在目标工作区行上释放：把拖动项插到目标前/后，登记顺序即左栏顺序。
+   * @param targetPath 目标工作区路径。
+   * @param after 是否插到目标之后。
+   */
+  function dropWs(targetPath: string, after: boolean): void {
+    const dragged = wsDragPath;
+    endWsDrag();
+    if (dragged === null || dragged === targetPath) return;
+    const paths = workspaces.items.map((item) => item.path).filter((path) => path !== dragged);
+    const at = paths.indexOf(targetPath);
+    if (at < 0) return;
+    paths.splice(after ? at + 1 : at, 0, dragged);
+    void workspaces.reorder(paths);
+  }
+
+  /**
+   * 该组的已归档会话是否直接列出：仅显示已归档、或选「全部对话」时恒打开。
+   */
+  function archivedListed(): boolean {
+    if (settings.archivedFilter === "only") return true;
+    if (settings.archivedFilter === "all") return true;
+    return sessions.archivedOpen;
+  }
+
+  /**
+   * 该组是否要渲染「已归档」分段。
+   * @param group 分组。
+   */
+  function showsArchived(group: WorkspaceGroup): boolean {
+    return settings.archivedFilter !== "hide" && group.archived.length > 0;
+  }
+
+  /** 折叠的分组键；默认全开。 */
+  let collapsedKeys = $state<string[]>([]);
+
+  /**
+   * 某个分组是否展开；搜索时强制展开，避免搜到却看不见。
+   * @param key 分组键（工作区路径，「未分组」为空串）。
+   */
+  function isOpen(key: string): boolean {
+    return workspaceQuery !== "" || !collapsedKeys.includes(key);
+  }
+
+  /**
+   * 折叠/展开一个分组。
+   * @param key 分组键。
+   */
+  function toggleGroup(key: string): void {
+    collapsedKeys = collapsedKeys.includes(key)
+      ? collapsedKeys.filter((item) => item !== key)
+      : [...collapsedKeys, key];
+  }
+
+  /**
+   * 该组里是否有当前打开的会话：有则把文件夹染成强调色。
+   * @param group 分组。
+   */
+  function containsActive(group: WorkspaceGroup): boolean {
+    return (
+      sessions.currentId !== null &&
+      [...group.rows, ...group.archived].some((item) => item.id === sessions.currentId)
+    );
+  }
+
+  onMount(() => {
+    void workspaces.load();
+  });
 
   /**
    * 改名；空串让后端回落到派生标题。
@@ -132,26 +287,29 @@
     return () => window.clearInterval(timer);
   });
 
-  /** 工作区行容器，用于判断点击是否落在菜单外面。 */
-  let workspaceRow = $state<HTMLDivElement | null>(null);
+  /** 工作区菜单开在哪一组；非空时展开对应菜单。 */
+  let wsMenuFor = $state<string | null>(null);
+  /** 当前展开的菜单根元素；用于区分「点菜单里」与「点外面」。 */
+  let wsMenuRoot = $state<HTMLDivElement | null>(null);
+  /** 正在改名的工作区路径。 */
+  let renamingPath = $state<string | null>(null);
+  /** 改名草稿。 */
+  let renameDraft = $state("");
+  /** 待确认移除登记的工作区。 */
+  let removeTarget = $state<WorkspaceGroup | null>(null);
+  /** 目录浏览器是否打开。 */
+  let pickerOpen = $state(false);
 
-  /** 工作区菜单是否展开。 */
-  let wsMenuOpen = $state(false);
-
-  /** 当前工作区路径：取列表里任意一条会话的 cwd；空列表时让服务端用进程当前目录。 */
-  const workspacePath = $derived(
-    sessions.active[0]?.workspacePath ?? sessions.pending?.workspacePath ?? undefined,
-  );
-
-  // 工作区菜单开着时，点外面或按 Esc 收起。
+  // 菜单开着时，点外面或按 Esc 收起。
   $effect(() => {
-    if (!wsMenuOpen) return;
+    if (wsMenuFor === null) return;
     const onPointerDown = (event: PointerEvent): void => {
-      if (workspaceRow?.contains(event.target as Node) === true) return;
-      wsMenuOpen = false;
+      // 点在菜单里不算外点：否则按下菜单项那一刻菜单就卸载，click 会落到下方会话行。
+      if (wsMenuRoot?.contains(event.target as Node) === true) return;
+      wsMenuFor = null;
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") wsMenuOpen = false;
+      if (event.key === "Escape") wsMenuFor = null;
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -161,19 +319,62 @@
     };
   });
 
-  /** 在当前工作区里新建会话。 */
-  function newInWorkspace(): void {
-    wsMenuOpen = false;
-    void sessions.create(workspacePath);
+  /**
+   * 在某个工作区里新建会话，并把它设为当前工作区。
+   * @param path 工作区路径；「未分组」为空串，交给服务端默认目录。
+   */
+  function newInWorkspace(path: string): void {
+    wsMenuFor = null;
+    // 折叠组里新建后要能看见新会话：展开该组，并清掉会把新行过滤掉的搜索词。
+    collapsedKeys = collapsedKeys.filter((key) => key !== path);
+    if (workspaceQuery !== "") closeSearch();
+    if (path !== "") workspaces.switchTo(path);
+    void sessions.create(path === "" ? undefined : path);
   }
 
-  /** 归档当前工作区的所有会话（逐个调归档接口）。 */
-  function archiveWorkspace(): void {
-    wsMenuOpen = false;
-    const ids = sessions.active.map((item) => item.id);
+  /**
+   * 归档该组的全部会话。
+   * @param group 分组。
+   */
+  function archiveWorkspace(group: WorkspaceGroup): void {
+    wsMenuFor = null;
     void (async () => {
-      for (const id of ids) await sessions.archive(id, true);
+      for (const item of group.rows) await sessions.archive(item.id, true);
     })();
+  }
+
+  /**
+   * 开始改工作区名。
+   * @param group 分组。
+   */
+  function beginWorkspaceRename(group: WorkspaceGroup): void {
+    wsMenuFor = null;
+    renamingPath = group.path;
+    renameDraft = group.name;
+  }
+
+  /** 提交改名；空串让后端回落到目录名。 */
+  function commitWorkspaceRename(): void {
+    const path = renamingPath;
+    if (path !== null) void workspaces.rename(path, renameDraft);
+    renamingPath = null;
+  }
+
+  /** 确认移除登记：只从列表移除，会话与目录都保留。 */
+  function confirmRemoveWorkspace(): void {
+    const target = removeTarget;
+    removeTarget = null;
+    if (target !== null && target.path !== "") void workspaces.remove(target.path);
+  }
+
+  /**
+   * 选好目录后登记为工作区。
+   * @param path 绝对路径。
+   * @param name 缺省显示名。
+   */
+  function addWorkspace(path: string, name: string): void {
+    pickerOpen = false;
+    void workspaces.add(path, name);
   }
 
   /** 面板行的公共几何：32px 高、5/9 内边距、3px 透明漆边、圆角 12。 */
@@ -295,146 +496,248 @@
         </div>
       </div>
       <span class="search-header-actions">
-        <button type="button" class="flex size-7 items-center justify-center rounded-sm text-ink-secondary hover:bg-hover" aria-label="排序">
-          <Icon glyph="chevrons-up-down-outline" size={14} />
-        </button>
-        <button type="button" class="flex size-7 items-center justify-center rounded-sm text-ink-secondary hover:bg-hover" aria-label="新建工作区">
+        <ViewOptionsMenu />
+        <button
+          type="button"
+          class="flex size-7 items-center justify-center rounded-sm text-ink-secondary hover:bg-hover"
+          aria-label="新建工作区"
+          onclick={() => (pickerOpen = true)}
+        >
           <Icon glyph="project-add-outline" size={14} />
         </button>
       </span>
     </div>
 
     <div class="sidebar-scroll">
-    <!-- 工作区行：整行可折叠；悬停出「更多」与「在此工作区新建会话」，同 dsh 的 projectRow。 -->
-    <div
-      class="ws-row"
-      role="treeitem"
-      tabindex="0"
-      aria-selected={containsActive}
-      aria-expanded={groupOpen}
-      bind:this={workspaceRow}
-      onclick={toggleGroup}
-      onkeydown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+    {#each groups as group (group.key)}
+      {#if settings.groupBy === "flat"}
+        <!-- 单列表模式：没有工作区分组，标题按 dsh 的 section.sessions 换成「会话」。 -->
+        <div class="ws-row flat-head">
+          <div class={`${rowClass} text-ink`}>
+            <span class="min-w-0 flex-1 truncate text-left">会话</span>
+            <span class="ws-count">{group.rows.length}</span>
+          </div>
+        </div>
+      {:else}
+      <!-- 分组头：整行可折叠、吸顶；悬停出「更多」与「在此工作区新建会话」，同 dsh 的 projectRow。 -->
+      <div
+        class="ws-row"
+        class:menu-open={wsMenuFor === group.key}
+        class:nested={group.depth > 0}
+        class:ws-dragging={wsDragPath === group.path}
+        class:drop-before={wsDrop?.path === group.path && wsDrop.after === false}
+        class:drop-after={wsDrop?.path === group.path && wsDrop.after === true}
+        draggable={wsDraggable && group.path !== ""}
+        ondragstart={(event) => {
+          event.dataTransfer?.setData("text/plain", group.path);
+          if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = "move";
+          startWsDrag(group.path);
+        }}
+        ondragover={(event) => {
+          if (wsDragPath === null) return;
           event.preventDefault();
-          toggleGroup();
-        }
-      }}
-    >
-      <div class={`${rowClass} text-ink`}>
-        <!-- 前置槽：展开时是文件夹，折叠时是常显的三角；悬停时文件夹换三角（dsh 的 projectRow:hover）。 -->
-        <span class={`slot slot-folder${containsActive ? " slot-folder-active" : ""}`}>
-          <Icon glyph={groupOpen ? "folder-open" : "folder-close"} size={16} />
-        </span>
-        <span class="slot slot-chevron">
-          <span class="arrow" class:open={groupOpen}>
-            <Icon glyph="triangle-right-fill" size={12} />
+          if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "move";
+          const box = event.currentTarget.getBoundingClientRect();
+          overWs(group.path, event.clientY > box.top + box.height / 2);
+        }}
+        ondrop={(event) => {
+          if (wsDragPath === null) return;
+          event.preventDefault();
+          dropWs(group.path, wsDrop?.after ?? false);
+        }}
+        ondragend={endWsDrag}
+        style={`padding-left:${group.depth * 12}px`}
+        role="treeitem"
+        tabindex="0"
+        aria-selected={containsActive(group)}
+        aria-expanded={isOpen(group.key)}
+        onclick={() => toggleGroup(group.key)}
+        onkeydown={(event) => {
+          // 只认组头自己聚焦的情况；改名输入框里的回车不能顺带折叠一次。
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggleGroup(group.key);
+          }
+        }}
+      >
+        <div class={`${rowClass} text-ink`}>
+          <span class={`slot slot-folder${containsActive(group) ? " slot-folder-active" : ""}`}>
+            <Icon glyph={isOpen(group.key) ? "folder-open" : "folder-close"} size={16} />
           </span>
-        </span>
-        <span class="min-w-0 flex-1 truncate text-left">默认工作区</span>
-        {#if !groupOpen}
-          <span class="ws-count">{rows.length}</span>
+          <span class="slot slot-chevron">
+            <span class="arrow" class:open={isOpen(group.key)}>
+              <Icon glyph="triangle-right-fill" size={12} />
+            </span>
+          </span>
+          {#if renamingPath === group.path}
+            <InlineEditor
+              value={renameDraft}
+              label="工作区名称"
+              onChange={(value) => (renameDraft = value)}
+              onSave={commitWorkspaceRename}
+              onCancel={() => (renamingPath = null)}
+              class="min-h-6"
+            />
+          {:else}
+            <span class="min-w-0 flex-1 truncate text-left">{group.name}</span>
+          {/if}
+          {#if !isOpen(group.key)}
+            <span class="ws-count">{group.rows.length}</span>
+          {/if}
+        </div>
+        <!-- 未分组没有目录也没有登记项：不给「新建对话 / 重命名 / 移除」，
+             否则会话会落到服务端进程目录，多出一批孤儿会话。 -->
+        {#if group.path !== "" && renamingPath !== group.path}
+          <span class="ws-actions">
+            <button
+              type="button"
+              class="ws-action"
+              class:open={wsMenuFor === group.key}
+              aria-label={`${group.name} 的操作`}
+              aria-haspopup="menu"
+              aria-expanded={wsMenuFor === group.key}
+              onclick={(event) => {
+                event.stopPropagation();
+                wsMenuFor = wsMenuFor === group.key ? null : group.key;
+              }}
+            >
+              <Icon glyph="ellipsis-outline" size={14} />
+            </button>
+            <button
+              type="button"
+              class="ws-action"
+              aria-label={`在 ${group.name} 中新建会话`}
+              onclick={(event) => {
+                event.stopPropagation();
+                newInWorkspace(group.path);
+              }}
+            >
+              <Icon glyph="new-chat-outline" size={14} />
+            </button>
+          </span>
+        {/if}
+        {#if wsMenuFor === group.key}
+          <div class="ws-menu glass-surface" role="menu" bind:this={wsMenuRoot}>
+            <button
+              type="button"
+              class="ws-item"
+              role="menuitem"
+              onclick={(event) => {
+                event.stopPropagation();
+                beginWorkspaceRename(group);
+              }}
+            >
+              <Icon glyph="edit-outline" size={14} />
+              <span>重命名</span>
+            </button>
+            <button
+              type="button"
+              class="ws-item"
+              role="menuitem"
+              disabled={group.rows.length === 0}
+              onclick={(event) => {
+                event.stopPropagation();
+                archiveWorkspace(group);
+              }}
+            >
+              <Icon glyph="archive-outline" size={14} />
+              <span>归档所有会话</span>
+            </button>
+            <button
+              type="button"
+              class="ws-item"
+              role="menuitem"
+              onclick={(event) => {
+                event.stopPropagation();
+                wsMenuFor = null;
+                removeTarget = group;
+              }}
+            >
+              <Icon glyph="trash-outline" size={14} />
+              <span>从列表移除</span>
+            </button>
+          </div>
         {/if}
       </div>
-      <span class="ws-actions">
-        <button
-          type="button"
-          class="ws-action"
-          class:open={wsMenuOpen}
-          aria-label="工作区操作"
-          aria-haspopup="menu"
-          aria-expanded={wsMenuOpen}
-          onclick={(event) => {
-            event.stopPropagation();
-            wsMenuOpen = !wsMenuOpen;
-          }}
-        >
-          <Icon glyph="ellipsis-outline" size={14} />
-        </button>
-        <button
-          type="button"
-          class="ws-action"
-          aria-label={`在默认工作区中新建会话`}
-          onclick={(event) => {
-            event.stopPropagation();
-            newInWorkspace();
-          }}
-        >
-          <Icon glyph="new-chat-outline" size={14} />
-        </button>
-      </span>
-      {#if wsMenuOpen}
-        <div class="ws-menu glass-surface" role="menu">
-          <button
-            type="button"
-            class="ws-item"
-            role="menuitem"
-            disabled={sessions.active.length === 0}
-            onclick={(event) => {
-              event.stopPropagation();
-              archiveWorkspace();
-            }}
-          >
-            <Icon glyph="archive-outline" size={14} />
-            <span>归档所有会话</span>
-          </button>
-        </div>
       {/if}
-    </div>
 
-    {#if groupOpen}
-    {#each rows as item (item.id)}
-      <SessionRow
-        meta={item}
-        active={item.id === sessions.currentId}
-        archived={false}
-        renaming={sessions.renamingId === item.id}
-        {now}
-        onOpen={() => void sessions.open(item.id)}
-        onRenameStart={() => sessions.beginRename(item.id)}
-        onRename={(title) => rename(item.id, title)}
-        onRenameCancel={() => sessions.endRename()}
-        onArchive={() => toggleArchive(item.id, true)}
-        onCopyId={() => copyId(item.id)}
-        onDelete={() => (deleteTarget = item)}
-      />
-    {/each}
-
-    {#if rows.length === 0 && archivedRows.length === 0}
-      <span class="py-[5px] pl-[15px] text-[13px]/[20px] text-ink-tertiary">暂无会话</span>
-    {/if}
-    {/if}
-
-    {#if groupOpen && archivedRows.length > 0}
-      <button
-        type="button"
-        class="mt-1 flex min-h-8 items-center gap-1.5 rounded-md border-x-[3px] border-transparent px-[15px] py-[5px] text-[13px]/[20px] text-ink-tertiary hover:bg-hover"
-        aria-expanded={sessions.archivedOpen}
-        onclick={() => (sessions.archivedOpen = !sessions.archivedOpen)}
-      >
-        <Icon glyph={sessions.archivedOpen ? "chevron-down-outline" : "chevron-right-outline"} size={12} />
-        <span class="min-w-0 flex-1 truncate text-left">已归档（{archivedRows.length}）</span>
-      </button>
-      {#if sessions.archivedOpen}
-        {#each archivedRows as item (item.id)}
+      {#if settings.groupBy === "flat" || isOpen(group.key)}
+        {#each visibleRows(group) as item (item.id)}
           <SessionRow
             meta={item}
             active={item.id === sessions.currentId}
-            archived
+            archived={false}
             renaming={sessions.renamingId === item.id}
             {now}
             onOpen={() => void sessions.open(item.id)}
             onRenameStart={() => sessions.beginRename(item.id)}
             onRename={(title) => rename(item.id, title)}
             onRenameCancel={() => sessions.endRename()}
-            onArchive={() => toggleArchive(item.id, false)}
+            onArchive={() => toggleArchive(item.id, true)}
+            onPin={() => void sessions.setPin(item.id, !item.pinned)}
             onCopyId={() => copyId(item.id)}
             onDelete={() => (deleteTarget = item)}
+            draggable
+            dropSide={dropTarget?.id === item.id ? (dropTarget.after ? "after" : "before") : null}
+            onDragStart={() => startDrag(item.id)}
+            onDragOver={(after) => overRow(item.id, after)}
+            onDragEnd={endDrag}
+            onDrop={() => dropOn(group, item.id, dropTarget?.after ?? false)}
           />
         {/each}
-      {/if}
-    {/if}
 
+        {#if hiddenCount(group) > 0}
+          <button
+            type="button"
+            class="more-row"
+            onclick={() =>
+              (watermarks = { ...watermarks, [group.key]: limitOf(group) + batchSize() })}
+          >
+            展开其余 {hiddenCount(group)} 个会话
+          </button>
+        {/if}
+
+        {#if group.rows.length === 0 && !showsArchived(group) && settings.archivedFilter !== "only"}
+          <span class="py-[5px] pl-[15px] text-[13px]/[20px] text-ink-tertiary">暂无会话</span>
+        {/if}
+
+        {#if showsArchived(group)}
+          <button
+            type="button"
+            class="mt-1 flex min-h-8 items-center gap-1.5 rounded-md border-x-[3px] border-transparent px-[15px] py-[5px] text-[13px]/[20px] text-ink-tertiary hover:bg-hover"
+            aria-expanded={archivedListed()}
+            onclick={() => (sessions.archivedOpen = !sessions.archivedOpen)}
+          >
+            <Icon glyph={archivedListed() ? "chevron-down-outline" : "chevron-right-outline"} size={12} />
+            <span class="min-w-0 flex-1 truncate text-left">已归档（{group.archived.length}）</span>
+          </button>
+          {#if archivedListed()}
+            {#each group.archived as item (item.id)}
+              <SessionRow
+                meta={item}
+                active={item.id === sessions.currentId}
+                archived
+                renaming={sessions.renamingId === item.id}
+                {now}
+                onOpen={() => void sessions.open(item.id)}
+                onRenameStart={() => sessions.beginRename(item.id)}
+                onRename={(title) => rename(item.id, title)}
+                onRenameCancel={() => sessions.endRename()}
+                onArchive={() => toggleArchive(item.id, false)}
+                onPin={() => void sessions.setPin(item.id, !item.pinned)}
+                onCopyId={() => copyId(item.id)}
+                onDelete={() => (deleteTarget = item)}
+              />
+            {/each}
+          {/if}
+        {/if}
+
+        {#if settings.archivedFilter === "only" && group.archived.length === 0}
+          <span class="py-[5px] pl-[15px] text-[13px]/[20px] text-ink-tertiary">没有已归档的会话</span>
+        {/if}
+      {/if}
+    {/each}
     </div>
   </div>
 
@@ -464,6 +767,20 @@
     </button>
   </div>
 
+  {#if removeTarget !== null}
+    <ConfirmDialog
+      title="移除工作区"
+      description={`将把「${removeTarget.name}」从工作区列表中移除。文件夹与会话记录会保留，其会话将显示在「未分组」下。`}
+      confirmLabel="移除"
+      onConfirm={confirmRemoveWorkspace}
+      onCancel={() => (removeTarget = null)}
+    />
+  {/if}
+
+  {#if pickerOpen}
+    <DirectoryDialog onCancel={() => (pickerOpen = false)} onPick={addWorkspace} />
+  {/if}
+
   {#if deleteTarget !== null}
     <ConfirmDialog
       title="删除会话"
@@ -479,8 +796,77 @@
 <style>
   /* 工作区行：悬停才出动作（dsh 的 `.projectRow:hover .rowActions`），
      动作条 gap 12、按钮 20×20，与 SessionRow 一致。 */
+  /* 分组头吸顶：滚动时粘在滚动容器顶部，背景不透明以免会话行透上来。 */
   .ws-row {
-    position: relative;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    /* 拖拽时不要变成文本选框。 */
+    user-select: none;
+    /* 用原生变量：`--color-surface-sidebar` 在 @theme 层，组件样式里取不到值。 */
+    background: var(--dsw-specific-sidebar-fill);
+  }
+
+  /* 树模式的子级不吸顶：只让顶层工作区粘在容器顶部。 */
+  .ws-row.nested {
+    position: static;
+  }
+
+  /* 工作区拖拽：被拖行半透明，落点用品牌色短线标出。 */
+  .ws-row.ws-dragging {
+    opacity: 0.4;
+  }
+
+  .ws-row.drop-before::before,
+  .ws-row.drop-after::after {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--dsw-alias-border-selected);
+    content: "";
+  }
+
+  .ws-row.drop-before::before {
+    top: 0;
+  }
+
+  .ws-row.drop-after::after {
+    bottom: 0;
+  }
+
+  /* 单列表模式的固定表头：不折叠、无动作条，只标出这是会话列表。 */
+  .flat-head {
+    cursor: default;
+  }
+
+  /* 水位线以下的会话收在这一行里，几何对齐会话行的左内边距。 */
+  .more-row {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 5px 8px 5px 38px;
+    border: 0;
+    border-radius: var(--dsw-radius-md);
+    background: transparent;
+    color: var(--dsw-alias-label-tertiary);
+    font: inherit;
+    font-size: 13px;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .more-row:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+  }
+
+  /* 菜单打开时抬到同级吸顶组头之上，否则下拉下半截会被压住。 */
+  .ws-row.menu-open {
+    z-index: 30;
   }
 
   /* 列表滚动区：只有行滚动，搜索头与底部「更多」不跟着动。
@@ -493,6 +879,15 @@
     padding-right: 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* 列表区域整体禁选：任何一行拖拽时都不会变成文本选框，
+       否则「未分组」下半区与「展开其余」等非行元素照样能被框选。 */
+    user-select: none;
+  }
+
+  /* 改名输入框仍要能选字。 */
+  .sidebar-scroll :global(input),
+  .sidebar-scroll :global(textarea) {
+    user-select: text;
   }
 
   /* 前置图标槽：16×20，颜色跟随 dsh 的 label-tertiary；含当前会话时用强调色。 */

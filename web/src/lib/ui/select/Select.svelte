@@ -1,5 +1,6 @@
 <script lang="ts" generics="T extends string">
   import Icon from "@/lib/ui/icons/Icon.svelte";
+  import CheckMark from "@/lib/ui/icons/CheckMark.svelte";
 
   /**
    * 下拉选择器：胶囊触发器 + 菜单卡。
@@ -79,7 +80,8 @@
         >
           <span class="item-label">{option.label}</span>
           {#if option.id === value}
-            <span class="check"><Icon glyph="check-outline" size={14} /></span>
+            <!-- 精灵图的 check-outline 在浏览器里画不出来，对勾用内联路径。 -->
+            <span class="check"><CheckMark /></span>
           {/if}
         </button>
       {/each}

@@ -12,6 +12,9 @@ use serde_json::Value;
 use crate::catalog;
 use crate::config::Config;
 
+/// 未声明缓存时长时的默认值：5 分钟。
+pub const DEFAULT_CACHE_TTL_SECONDS: u64 = 300;
+
 /// 协议形态，决定请求体与流式解析器。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Api {
@@ -320,6 +323,8 @@ pub struct ProviderPatch {
     pub headers: Option<BTreeMap<String, String>>,
     /// 供应商级兼容开关。
     pub compat: Option<Compat>,
+    /// 前缀缓存保留时长（秒）；0 表示该供应商不缓存。
+    pub cache_ttl_seconds: Option<u64>,
     /// 模型定义。
     pub models: Option<Vec<ModelPatch>>,
     /// 按模型 id 局部覆盖。
@@ -346,6 +351,8 @@ pub struct Provider {
     pub headers: BTreeMap<String, String>,
     /// 供应商级兼容开关。
     pub compat: Compat,
+    /// 前缀缓存保留时长（秒）；0 表示该供应商不缓存。
+    pub cache_ttl_seconds: u64,
     /// 模型列表。
     pub models: Vec<Model>,
 }
@@ -361,6 +368,7 @@ impl Default for Provider {
             auth_header: true,
             headers: BTreeMap::new(),
             compat: Compat::default(),
+            cache_ttl_seconds: DEFAULT_CACHE_TTL_SECONDS,
             models: Vec::new(),
         }
     }
@@ -400,6 +408,9 @@ impl Provider {
         }
         if let Some(compat) = &patch.compat {
             self.compat.merge(compat);
+        }
+        if let Some(seconds) = patch.cache_ttl_seconds {
+            self.cache_ttl_seconds = seconds.min(86_400);
         }
 
         for model_patch in patch.models.as_deref().unwrap_or_default() {
@@ -739,6 +750,32 @@ mod tests {
         assert_eq!(model.max_tokens, 1000);
         assert_eq!(model.context_window, 128_000);
         assert_eq!(model.name, "m1");
+    }
+
+    #[test]
+    fn cache_ttl_defaults_and_clamps() {
+        let fresh = Provider::from_patch("demo", &ProviderPatch::default()).expect("构造应成功");
+        assert_eq!(fresh.cache_ttl_seconds, super::DEFAULT_CACHE_TTL_SECONDS);
+
+        let set = Provider::from_patch(
+            "demo",
+            &ProviderPatch {
+                cache_ttl_seconds: Some(600),
+                ..ProviderPatch::default()
+            },
+        )
+        .expect("构造应成功");
+        assert_eq!(set.cache_ttl_seconds, 600);
+
+        let clamped = Provider::from_patch(
+            "demo",
+            &ProviderPatch {
+                cache_ttl_seconds: Some(10_000_000),
+                ..ProviderPatch::default()
+            },
+        )
+        .expect("构造应成功");
+        assert_eq!(clamped.cache_ttl_seconds, 86_400);
     }
 
     #[test]
