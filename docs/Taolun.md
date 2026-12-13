@@ -691,3 +691,12 @@
 - 实现：引 `serde_norway` 并把 frontmatter 读取抽成 `capabilities/frontmatter.rs`（技能与智能体共用，支持标量、列表、对象数组）；智能体目录改为 `~/.oharness/agents/`，旧 `presets/` 只读兼容；`Preset` 增 `mode` / `model` / `system` / `permissions` / `steps` / `hidden` / `color` / `disabled`，`tools` 由规则派生（`read→read`、`edit|write→edit`、`bash→shell`、`skill→skill`），`ask` 按 `deny` 处理；`PresetChange` 事件增 `model` 快照，切会话或切智能体时按 `provider/model[#level]` 覆盖绑定并校验存在性；内置两个智能体改写为新格式（`standard` 五工具、`plan` 只读 + skill）。
 - 不做：JSONC 内联配置、`subagent`、`steps` 的实际限制、`ask` 效果、`temperature`。
 - 校验：`cargo test --workspace` 全绿（core 154、cost 12、serve 26、contract 7、sessions 1）、`cargo fmt --check`、`npx svelte-check` 0/0。
+
+### 议题五十四：新建工作区不出现在左栏与完全权限点不动（TL20261214T065815）
+
+- 现象（用户）：新建工作区后左栏不出现它那一条；输入框左下角权限 chip 里「完全权限」点了没有任何反应。
+- 根因一：`workspaces.groups()` 收尾的 `finish()` 把「没有任何会话的组」过滤掉了，而左栏的「新建工作区」只登记、不建会话，于是新登记的工作区当场被判为空组丢弃。
+- 根因二：完全权限走二次确认弹窗，弹窗用 `portal` 挂在 `body` 上（不在卡片内）；`ComposerCard` 那条「点卡片以外收起面板」的 `pointerdown` 监听把弹窗的按下判成外点，先收起权限面板，`click` 就落不到「启用」按钮上。
+- 修复一：`finish()` 不再过滤空组，已登记的工作区一律保留（「未分组」仍只在有散落会话时追加）。
+- 修复二：该 `pointerdown` 监听跳过 `[role="dialog"]` 内的按下。
+- 校验：`npx svelte-check` 0/0。

@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "oharness-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "oharness-core",
@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "oharness-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "nodblite",
  "reqwest 0.12.28",
@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "oharness-cost"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "oharness-serve"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "oharness-core",
  "oharness-cost",

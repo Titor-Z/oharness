@@ -838,9 +838,11 @@
     if (composerMode === "input") return;
     const onPointerDown = (event: PointerEvent): void => {
       // 点弹窗内部交给行自己处理；点 chip 交给它的 onclick 翻转，避免闪一下又开。
+      // 二次确认弹窗挂在 body 上（不属卡片），点它时不能先把弹窗收起。
       const target = event.target as Element | null;
       if (target?.closest?.(".popover") != null) return;
       if (target?.closest?.("[aria-haspopup]") != null) return;
+      if (target?.closest?.('[role="dialog"]') != null) return;
       closePanel();
     };
     document.addEventListener("pointerdown", onPointerDown);

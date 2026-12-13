@@ -269,7 +269,8 @@ function sortRows(rows: SessionMeta[]): SessionMeta[] {
 }
 
 /**
- * 收尾：丢掉空组，并在最后补一条「未分组」。
+ * 收尾：已登记的工作区一律保留（刚登记、还没会话时也要出现在左栏），
+ * 并在最后补一条「未分组」。
  * @param groups 已排好的组。
  * @param loose 未分组桶。
  */
@@ -277,12 +278,9 @@ function finish(
   groups: WorkspaceGroup[],
   loose: { rows: SessionMeta[]; archived: SessionMeta[] },
 ): WorkspaceGroup[] {
-  const kept = groups.filter(
-    (group) => group.rows.length > 0 || group.archived.length > 0,
-  );
-  if (loose.rows.length === 0 && loose.archived.length === 0) return kept;
+  if (loose.rows.length === 0 && loose.archived.length === 0) return groups;
   return [
-    ...kept,
+    ...groups,
     {
       key: "",
       name: "未分组",
