@@ -155,8 +155,8 @@ pub fn scan(path: &Path, workspace_key: &str, workspace_path: &str) -> Result<Se
         }
     }
 
-    if let Some((preset, _, _, _, _)) = crate::agent::preset_from(&entries) {
-        meta.preset = preset;
+    if let Some(snapshot) = crate::agent::preset_from(&entries) {
+        meta.preset = snapshot.preset;
     }
 
     if let Some(binding) = binding_from(&entries) {

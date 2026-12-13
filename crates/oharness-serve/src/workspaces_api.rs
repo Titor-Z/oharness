@@ -296,7 +296,7 @@ pub fn browse(path: Option<&str>, show_hidden: bool) -> Result<Value, String> {
     }
     Ok(json!({
         "path": shown(&canonical),
-        "parent": canonical.parent().map(|item| shown(&item)),
+        "parent": canonical.parent().map(shown),
         "home": shown(&home),
         "places": places(&home),
         "drives": drive_rows,

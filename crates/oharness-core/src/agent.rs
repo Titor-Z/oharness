@@ -655,16 +655,22 @@ fn tool_names_for(tools: &[String]) -> Vec<&'static str> {
     }
 }
 
-/// 最近的预设事件。
-pub fn preset_from(
-    entries: &[SessionEntry],
-) -> Option<(
-    String,
-    Vec<String>,
-    String,
-    Vec<crate::capabilities::mcp::ToolSchema>,
-    String,
-)> {
+/// 日志里冻结的一份预设快照。
+pub struct PresetSnapshot {
+    /// 预设 id。
+    pub preset: String,
+    /// 该预设允许的工具名。
+    pub tools: Vec<String>,
+    /// 该预设追加的提示词段。
+    pub section: String,
+    /// 该预设挂的 MCP 工具。
+    pub mcp_tools: Vec<crate::capabilities::mcp::ToolSchema>,
+    /// 该预设声明的模型：`provider/model[#level]`；空表示跟随会话。
+    pub model: String,
+}
+
+/// 最近一条 `PresetChange` 的快照。
+pub fn preset_from(entries: &[SessionEntry]) -> Option<PresetSnapshot> {
     entries.iter().rev().find_map(|entry| match entry {
         SessionEntry::PresetChange {
             preset,
@@ -673,13 +679,13 @@ pub fn preset_from(
             mcp_tools,
             model,
             ..
-        } => Some((
-            preset.clone(),
-            tools.clone(),
-            prompt_section.clone(),
-            mcp_tools.clone(),
-            model.clone(),
-        )),
+        } => Some(PresetSnapshot {
+            preset: preset.clone(),
+            tools: tools.clone(),
+            section: prompt_section.clone(),
+            mcp_tools: mcp_tools.clone(),
+            model: model.clone(),
+        }),
         _ => None,
     })
 }

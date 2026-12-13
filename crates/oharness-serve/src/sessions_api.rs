@@ -652,12 +652,12 @@ impl Sessions {
         });
         let choice = config.agent.policy;
         let preset = match preset_from(&entries) {
-            Some((id, tools, section, mcp_tools, model)) => PresetSetup {
-                id,
-                model: Some(model).filter(|value| !value.is_empty()),
-                tools,
-                section,
-                mcp_tools,
+            Some(snapshot) => PresetSetup {
+                id: snapshot.preset,
+                model: Some(snapshot.model).filter(|value| !value.is_empty()),
+                tools: snapshot.tools,
+                section: snapshot.section,
+                mcp_tools: snapshot.mcp_tools,
             },
             None => PresetSetup {
                 id: String::new(),
