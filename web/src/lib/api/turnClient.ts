@@ -1,4 +1,5 @@
 import { BRIDGE_BASE } from "@/lib/api/bridge";
+import type { AttachmentRef } from "@/lib/api/attachmentsClient";
 import type { OharnessEvent, TurnDone } from "@/lib/api/events";
 
 /** 一轮对话的回调。流结束时 `onDone` 或 `onError` 恰好触发一次。 */
@@ -58,6 +59,7 @@ export class TurnClient {
     text: string,
     sessionId: string | null,
     handlers: TurnHandlers,
+    attachments: AttachmentRef[] = [],
   ): Promise<void> {
     let response: Response;
     const controller = new AbortController();
@@ -66,7 +68,11 @@ export class TurnClient {
       response = await fetch(`${this.baseUrl}/api/turn`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, text }),
+        body: JSON.stringify({
+          sessionId,
+          text,
+          ...(attachments.length === 0 ? {} : { attachments }),
+        }),
         signal: controller.signal,
       });
     } catch (error) {

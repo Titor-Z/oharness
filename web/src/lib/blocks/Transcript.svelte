@@ -15,6 +15,7 @@
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import { ScrollFollow } from "@/lib/conversation/scrollFollow";
   import TurnRail from "@/lib/blocks/TurnRail.svelte";
+  import CompactionRow from "@/lib/blocks/CompactionRow.svelte";
   import { formatMessageClock } from "@/lib/conversation/clock";
   import { formatTokens } from "@/lib/conversation/tokens";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
@@ -46,6 +47,11 @@
     /** 该轮的助手步骤。 */
     steps: TurnMessage[];
   }
+
+  /** 转录区的一块：一轮对话，或一次压缩留痕。 */
+  type Block =
+    | { kind: "turn"; index: number; turn: Turn }
+    | { kind: "compaction"; message: TurnMessage };
 
   /** 滚动容器，供跟底逻辑绑定。 */
   let scroller = $state<HTMLDivElement | null>(null);
@@ -91,22 +97,38 @@
     return deferred;
   }
 
-  /** 把扁平消息按轮切开。 */
-  const turns = $derived.by(() => {
-    const out: Turn[] = [];
+  /** 把扁平消息按轮切开；压缩留痕落在它发生的位置，不占轮序号。 */
+  const blocks = $derived.by(() => {
+    const out: Block[] = [];
+    let current: Turn | null = null;
+    let index = 0;
+    const close = (): void => {
+      if (current === null) return;
+      out.push({ kind: "turn", index: index++, turn: current });
+      current = null;
+    };
     for (const message of conversation.messages) {
-      // 指令与压缩留痕暂不进轮次分组，避免被当成过程行。
-      if (message.role !== "user" && message.role !== "assistant") continue;
-      if (message.role === "user") {
-        out.push({ user: message, steps: [] });
-        continue;
+      switch (message.role) {
+        case "compaction":
+          close();
+          out.push({ kind: "compaction", message });
+          break;
+        case "user":
+          close();
+          current = { user: message, steps: [] };
+          break;
+        default:
+          current ??= { user: null, steps: [] };
+          current.steps.push(message);
+          break;
       }
-      const last = out.at(-1);
-      if (last === undefined) out.push({ user: null, steps: [message] });
-      else last.steps.push(message);
     }
+    close();
     return out;
   });
+
+  /** 只看轮次，供书签栏与「最后一轮」判断。 */
+  const turns = $derived(blocks.flatMap((block) => (block.kind === "turn" ? [block.turn] : [])));
 
   // 设置一变，手工状态作废，避免旧偏好压着新策略。
   $effect(() => {
@@ -218,6 +240,7 @@
   $effect(() => {
     void conversation.messages.length;
     void (conversation.messages.at(-1)?.text.length ?? 0);
+    void conversation.compacting;
     follow.follow();
   });
 
@@ -261,7 +284,12 @@
   {/snippet}
 
   <div class="column">
-    {#each turns as turn, index (turn.user?.time ?? `step-${index}`)}
+    {#each blocks as block (block.kind === "turn" ? `turn-${block.index}` : `compaction-${block.message.time}`)}
+      {#if block.kind === "compaction"}
+        <CompactionRow message={block.message} />
+      {:else}
+      {@const turn = block.turn}
+      {@const index = block.index}
       {@const running = conversation.streaming && index === turns.length - 1}
       {@const duration = durationOf(turn)}
       {@const foldable = hasProcess(turn)}
@@ -340,7 +368,11 @@
           {/if}
         {/if}
       </div>
+      {/if}
     {/each}
+    {#if conversation.compacting}
+      <CompactionRow running />
+    {/if}
     {#if conversation.lastError !== null}
       <p class="error">{conversation.lastError}</p>
     {/if}

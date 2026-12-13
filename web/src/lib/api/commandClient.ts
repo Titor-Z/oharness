@@ -13,7 +13,7 @@ export interface CommandRow {
   /** 图标名。 */
   icon: string;
   /** 界面动作。 */
-  kind: "model" | "thinking" | "permission" | "new" | "help" | "compact";
+  kind: "model" | "thinking" | "permission" | "new" | "help" | "compact" | "attach";
   /** 参数提示；无参数时为 null。 */
   inputHint: string | null;
 }

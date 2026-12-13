@@ -65,6 +65,10 @@ export const settings = $state({
   archivedFilter: "hide" as "hide" | "all" | "only",
   /** 左栏每组默认显示的会话条数，点「展开其余」每次再加载同样条数。 */
   sessionRows: 15,
+  /** 一次拖入最多接收的附件数。 */
+  attachmentMaxFiles: 20,
+  /** 单个附件的大小上限（MiB，不超过服务端 50 MiB 硬上限）。 */
+  attachmentMaxMiB: 50,
   /** 当前工作区路径；新建会话落在它里面。 */
   currentWorkspace: "",
   /** 启动时的默认工作区路径；空串表示沿用上次使用的工作区。 */

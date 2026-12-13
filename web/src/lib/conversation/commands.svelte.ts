@@ -112,6 +112,7 @@ const COMMAND_GLYPHS: Record<string, IconGlyph> = {
   thinking: "think-outline",
   permission: "shield-outline",
   compact: "compact-outline",
+  file: "paperclip-outline",
   new: "plus-outline",
   help: "question-outline",
 };
@@ -221,7 +222,7 @@ export class CommandsStore {
     const alias = row.aliases[0] ?? row.name;
     const labels = labelsOf(row.name, alias);
     return {
-      kind: "command",
+      kind: row.kind === "attach" ? "attach" : "command",
       key: `command/${row.name}`,
       group: "指令",
       icon: COMMAND_GLYPHS[row.name] ?? "sparkle",

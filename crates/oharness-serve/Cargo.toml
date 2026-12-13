@@ -10,6 +10,7 @@ oharness-core = { path = "../oharness-core" }
 oharness-cost = { path = "../oharness-cost" }
 serde = { workspace = true }
 serde_json.workspace = true
+sha2 = "0.10"
 
 # 盘符类型（`GetDriveTypeW`）只有 Windows 需要，其它平台不引入该 crate。
 [target.'cfg(windows)'.dependencies]

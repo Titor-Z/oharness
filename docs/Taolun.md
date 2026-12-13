@@ -541,3 +541,29 @@
 - 待跑：Windows 本机重建 `oharness-serve` 后复测「缺省层是 `C:\Users\<你>`」「左栏有 `系统 (C:)` 与其它盘」「插 U 盘出现 `可移动 (E:)`」「路径无 `\\?\`」。
 - 决定四（用户）：开发期让同一局域网内的 Windows 机器直接测前端与桥——`vite` 与 `oharness-serve` 都监听 `0.0.0.0`。`server.rs` 的 `bind()` 由 `127.0.0.1:{port}` 改为 `0.0.0.0:{port}`，启动文案同步；`vite.config.ts` 的 `server.host` 本就是 `true`，重启时显式带 `--host 0.0.0.0`。
 - 已知限制：`bridge.ts` 的默认桥地址仍是 `http://127.0.0.1:8788`，由浏览器解析。Windows 浏览器要连 Mac 上的桥，需把该地址指向 Mac 的局域网 IP（`window.__OHARNESS_BRIDGE__` 注入或改默认值）；要验证 Windows 盘符与路径，仍需在 Windows 上起后端。
+
+### 议题四十六：输入区 `+` 按钮与 `/文件` 指令（TL20261213T163656）
+
+- 问题（用户）：输入框左下角的 `+` 是做什么用的，deepseek-harness（dsh）里又是做什么用的。
+- 现状：本项目 `ComposerCard.svelte` 的 `openPalette()` 往草稿里插入一个 `/` 字符来打开指令菜单；`aria-label` 沿用 dsh 的「添加文件或调用指令」，但菜单里没有「文件」这一行，附件只能靠拖拽与粘贴进入。
+- 核对 dsh：按钮的 i18n key 为 `input.commands`，点击走 `toggleCommandMenu` → `inputTriggers.toggleSource('command', { trigger: '/', query: '' })`，即只弹出 `/` 指令组合框，不写任何字符；`aria-haspopup="listbox"` 与 `aria-expanded` 随菜单开合；控件先 `focusDraftEditor` 再开菜单，因为菜单是编辑器上的 combobox，方向键由编辑器处理。选文件是菜单里单独的一行：`ui-conversation/client/apply.ts` 往 `commandUi` 注册 `name: 'file'`、`label: input.file`（中文「文件」）、`icon` 为回形针，动作为 `inputHub.pickFiles()`，点的是 `InputBar` 里那个 `hidden` 的 `<input type="file" multiple>`。附件其它入口是拖拽与 `@` 引用。菜单由启动手势打开时，紧随其后的那次「无触发字符的重算」（恢复焦点引起）不关闭菜单，用户真正改草稿才关闭。
+- 决定一（用户）：`/文件` 这条目录项放在 Rust 侧（`command.rs`），不只在界面里硬塞一行。
+- 决定二（用户）：`+` 按钮与 dsh 对齐——只开菜单、不写字符，再点一次收起，带 `aria-expanded`。
+- 实现一（目录）：`CommandKind` 增 `Attach`；`commands()` 增 `name: "file"`、别名「文件」、标题「文件」、说明「选本地文件作为附件」、图标 `paperclip-outline`。别名解析由既有 `resolve` 覆盖，`/help` 速查自动带上。
+- 实现二（前端类型）：`CommandRow.kind` 与 `MenuItem.kind` 各加 `attach`；`commandItem()` 只对 `attach` 出 `attach` 行，其余仍是 `command`；`COMMAND_GLYPHS` 增 `file`。
+- 实现三（卡片）：新增隐藏 `<input type="file" multiple>` 与 `pickFiles()`（运行中不开）、`onFilesPicked()`（复用拖拽的 `addFiles()`，选完清空 `value` 以便重选同一文件）。`acceptRow()` 加早退分支：`attach` 行删掉触发片段后开选择框，不插 chip；`runCommand()` 加 `case "attach"`，打字的 `/文件` 回车同样开选择框。
+- 实现四（合成菜单）：新增 `paletteSynth` / `paletteSynthDraft`。`openPalette()` 不再 `insertText("/")`，而是置合成 hit（`start = 光标`、`query = ""`、`leading` 按光标前是否为空）并拉一次目录；`refreshPalette()` 在无触发时若「合成态且草稿与开菜单时一致」则不关菜单（对应 dsh 那条一次性豁免，真正改草稿即收起）；`acceptRow()` 在合成态用光标作落点，且只有空草稿才走「整段是指令」的执行分支，避免把已有文字一并清掉。
+- 缺陷与修复（收尾）：合成菜单收起时原本把那个空的合成 hit 记进 `paletteDismissed`，它的 `start = 0`、`query = ""` 会与任何位置 0、空查询的 `/` 或 `@` 相等，于是点过 `+` 再点外部或按 `Esc` 之后，输入框里再打 `/`、`@` 一律不弹菜单。改为新增 `dismissPalette()`：合成态收起不记 `paletteDismissed`，只有带触发片段的菜单才记。
+- 校验：`cargo test --workspace` 全绿（core 150，新增 `file_command_resolves_by_alias`、serve 22、contract 7、sessions 1）、`cargo fmt --check` 通过、`npx svelte-check` 0/0。CDP 实测（headless Chrome 9333 + vite 5173）：`GET /api/commands` 返回 `file`（`kind: attach`、别名「文件」、图标 `paperclip-outline`）；点 `+` 后 `aria-expanded=true`、`aria-haspopup=listbox`、草稿仍为空、菜单出现「文件 选本地文件作为附件 file 文件」行且焦点在编辑器；再点 `+` 收起；打开后直接打字菜单关闭、草稿保留该字符；`Esc` 收起且草稿无残留；点「文件」行触发一次 `input[type=file]` 的 `click`、菜单关闭、焦点回编辑器；打 `/文件` 再回车同样开选择框并清掉草稿；有文字时点「切换模型」只插 `/model` chip，不清空已有文字。
+
+### 议题四十七：附件上传与压缩留痕（TL20261213T164337）
+
+- 存储：`crates/oharness-serve/src/attachments_api.rs`，根目录 `~/.oharness/attachments/v1`；字节按 SHA-256 内容寻址存 `file-objects/<前两位>/<摘要>`，展示名以硬链接挂到 `files/<摘要>/<文件名>`，相同字节只存一份。
+- 限制：单文件 50 MiB 硬上限（`MAX_BYTES`），空文件拒收；文件名只留 basename 并把控制字符与 `<>:"/\|?*` 换成 `_`，超过 120 字符截断，空名回落 `file`；MIME 按扩展名猜，未知类型给 `application/octet-stream`。
+- 接口：`POST /api/attachments?name=` 收原始字节、返回 `{id, name, bytes, path}`；`GET /api/attachments?id=&name=` 供预览下载，id 必须是 64 位十六进制，否则报「附件 id 非法」。
+- 请求体：`/api/turn` 的 `body_text()` 把 `attachments[]` 拼成正文末尾的 `<attachments>` 段（每行「- 名字（N 字节）：路径」，提示模型用 `read` 按路径读）；只接受落在附件根目录下的路径，其余静默丢弃。
+- 前端：`api/attachmentsClient.ts` 负责上传与预览 URL；`composer/attachments.svelte.ts` 逐条上传、报进度、失败可重试、可移除，`ready` 给出已就绪句柄；`AttachmentRail` / `FileCard` / `FilePreview` / `DropOverlay` / `dropEvents` 构成拖拽与预览；`ComposerCard.addFiles()` 是唯一入口，拖拽、粘贴与 `/文件` 共用。
+- 设置：通用页新增「单次拖入文件数」（1–100，默认 20）与「单个文件大小上限」（1–50 MiB，默认 50），超出的文件在拖入时就跳过并给提示，不上传。
+- 压缩留痕：`Transcript` 的分块由「按轮切开」改为块序列（`turn` / `compaction`），压缩不算轮序号；新增 `CompactionRow` 展示压缩前后 token 与缓存温度，运行中显示进度；`conversation.compacting` 参与跟底。
+- 压缩单飞：`sessions_api` 新增 `COMPACTING` 与 `CompactingGuard`，重复请求直接回「正在压缩，请稍候」，而不是排队再压一次；守卫在离开作用域时复位。
+- 校验：`cargo test --workspace` 全绿（core 150、serve 22、contract 7、sessions 1）、`cargo fmt --check` 通过、`npx svelte-check` 0/0；CDP 实测构造 `File` 触发 `input[type=file]` 的 `change` 后 `AttachmentRail` 出现 `probe-attach.txt TXT 16 B`。

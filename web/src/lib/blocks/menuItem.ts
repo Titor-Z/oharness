@@ -4,8 +4,8 @@ import type { IconGlyph } from "@/lib/ui/icons/artwork.ts";
  * 输入触发菜单的一行。`/` 指令与 `@` 引用共用同一形态，菜单组件只认这个类型。
  */
 export interface MenuItem {
-  /** 行的类别；决定补全动作与分组标题（`session` 是 `@` 菜单的会话引用）。 */
-  kind: "command" | "skill" | "file" | "dir" | "session";
+  /** 行的类别；决定补全动作与分组标题（`session` 是 `@` 菜单的会话引用，`attach` 是选本地文件，不插 chip）。 */
+  kind: "command" | "skill" | "file" | "dir" | "session" | "attach";
   /** 唯一键，供 each 块复用。 */
   key: string;
   /** 分组标题；与前一行相同则不重复渲染。 */

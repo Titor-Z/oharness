@@ -2,12 +2,13 @@ import { TurnClient } from "@/lib/api/turnClient";
 import type { TurnDone, ContextUsage } from "@/lib/api/events";
 import type { HistoryMessage } from "@/lib/api/sessionsClient";
 import { StreamBuffer } from "@/lib/conversation/streamBuffer";
+import type { AttachmentRef } from "@/lib/api/attachmentsClient";
 import { emptyStats, foldSessionStats, type SessionStats } from "@/lib/conversation/sessionStats";
 
-/** 一条消息：用户输入，或模型的一步输出。 */
+/** 一条消息：用户输入、模型的一步输出，或一次压缩留痕。 */
 export interface TurnMessage {
-  /** 角色。 */
-  role: "user" | "assistant";
+  /** 角色。`compaction` 是本地操作留痕，不进模型请求。 */
+  role: "user" | "assistant" | "compaction";
   /** 正文；流式期间逐步增长。 */
   text: string;
   /** 思考文本；该步没有思考时为空串。 */
@@ -22,6 +23,12 @@ export interface TurnMessage {
   usage: TurnUsage | null;
   /** 本轮是否被用户中断；只有末步会是 true。 */
   cancelled: boolean;
+  /** `compaction` 行的压缩前 token。 */
+  tokensBefore?: number;
+  /** `compaction` 行的压缩后 token。 */
+  tokensAfter?: number;
+  /** `compaction` 行的缓存温度。 */
+  cache?: string;
 }
 
 /** 过程行里的一条工具调用。 */
@@ -61,6 +68,8 @@ export class ConversationStore {
   public messages = $state<TurnMessage[]>([]);
   /** 是否有一轮正在流式返回。 */
   public streaming = $state(false);
+  /** 是否正在手动压缩上下文；用于显示进行态并拦住重复压缩。 */
+  public compacting = $state(false);
   /** 最近一次错误；成功开始时清空。 */
   public lastError = $state<string | null>(null);
   /** 最近一轮的汇总。 */
@@ -97,8 +106,9 @@ export class ConversationStore {
   /**
    * 发一条输入并开始流式接收。
    * @param text 用户输入原文。
+   * @param attachments 已上传的附件句柄。
    */
-  public async send(text: string): Promise<void> {
+  public async send(text: string, attachments: AttachmentRef[] = []): Promise<void> {
     if (this.streaming) return;
 
     const time = Date.now();
@@ -158,9 +168,8 @@ export class ConversationStore {
         this.lastError = message;
         this.finish();
       },
-    });
+    }, attachments);
   }
-
   /**
    * 中断当前轮：本地立即结束流式态，并让服务端在下一步边界停下。
    * 已流出的部分正文留在界面上；服务端只记录已完成的步，重开会话会丢掉这段残料。
@@ -188,11 +197,11 @@ export class ConversationStore {
     this.pendingTiming = { llmMs: 0, toolMs: 0, ttftMs: 0, ttftSteps: 0, decodeMs: 0, decodeTokens: 0 };
     this.context = null;
     this.startedAt = 0;
-    // 指令与压缩留痕暂不进入轮次模型，先过滤掉。
+    // 指令留痕不进对话；压缩留痕保留，供转录区渲染成可展开的压缩卡。
     this.messages = messages
-      .filter((message) => message.role === "user" || message.role === "assistant")
+      .filter((message) => message.role !== "command")
       .map((message) => ({
-      role: message.role as "user" | "assistant",
+      role: message.role as TurnMessage["role"],
       text: message.text,
       thinking: message.thinking ?? "",
       toolCalls: (message.toolCalls ?? []).map((call) => ({
@@ -207,6 +216,9 @@ export class ConversationStore {
       durationMs: null,
       usage: message.usage ?? null,
       cancelled: false,
+      tokensBefore: message.tokensBefore,
+      tokensAfter: message.tokensAfter,
+      cache: message.cache,
     }));
     // 读数从日志折叠，重开会话后与在本进程里跑完时一致。
     this.session = foldSessionStats(messages);

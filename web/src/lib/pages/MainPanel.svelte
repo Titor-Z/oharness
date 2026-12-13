@@ -12,6 +12,7 @@
   import WorkspaceMenu from "@/lib/blocks/WorkspaceMenu.svelte";
   import DirectoryDialog from "@/lib/ui/modal/DirectoryDialog.svelte";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
+  import type { AttachmentRef } from "@/lib/api/attachmentsClient";
 
   /**
    * 中栏。空会话形态对齐 ui-conversation 的 hero：
@@ -71,13 +72,15 @@
   /**
    * 发送前确认落点：没有工作区就先让用户建一个，不拿服务端进程目录当 cwd。
    * @param text 待发送的草稿。
+   * @param attachments 已上传的附件句柄。
    */
-  function sendWithWorkspace(text: string): void {
+  function sendWithWorkspace(text: string, attachments: AttachmentRef[]): boolean {
     if (workspacePath === "") {
       pickerOpen = true;
-      return;
+      return false;
     }
-    conversation.send(text);
+    conversation.send(text, attachments);
+    return true;
   }
 
   /**

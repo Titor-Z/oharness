@@ -2307,6 +2307,7 @@ dependencies = [
  "oharness-cost",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "windows-sys 0.60.2",
 ]
 

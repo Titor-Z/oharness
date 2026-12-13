@@ -11,6 +11,7 @@ use oharness_core::config::Config;
 use oharness_core::sessions;
 use oharness_core::turn_event::TurnEvent;
 
+use crate::attachments_api;
 use crate::capabilities_api;
 use crate::commands_api;
 use crate::config_api;
@@ -110,7 +111,7 @@ pub fn serve(listener: TcpListener) -> Result<(), String> {
     Ok(())
 }
 
-/// 从请求体里取 `text` 与 `sessionId`。
+/// 从请求体里取 `text` 与 `sessionId`；有附件时把句柄追加到正文末尾。
 fn body_text(request: &Request) -> Result<(String, Option<String>), String> {
     let value: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
     let text = value
@@ -122,7 +123,40 @@ fn body_text(request: &Request) -> Result<(String, Option<String>), String> {
         .get("sessionId")
         .and_then(|id| id.as_str())
         .map(|id| id.to_string());
-    Ok((text, session))
+    Ok((with_attachments(text, &value), session))
+}
+
+/// 把附件句柄拼在用户正文末尾；只接受附件目录下的路径。
+fn with_attachments(text: String, value: &serde_json::Value) -> String {
+    let Some(rows) = value.get("attachments").and_then(|rows| rows.as_array()) else {
+        return text;
+    };
+    let root = oharness_core::config::home().join("attachments");
+    let mut lines: Vec<String> = Vec::new();
+    for row in rows {
+        let Some(path) = row.get("path").and_then(|path| path.as_str()) else {
+            continue;
+        };
+        if !std::path::Path::new(path).starts_with(&root) {
+            continue;
+        }
+        let name = row
+            .get("name")
+            .and_then(|name| name.as_str())
+            .unwrap_or("file");
+        let bytes = row
+            .get("bytes")
+            .and_then(|bytes| bytes.as_u64())
+            .unwrap_or(0);
+        lines.push(format!("- {name}（{bytes} 字节）：{path}"));
+    }
+    match lines.is_empty() {
+        true => text,
+        false => format!(
+            "{text}\n\n<attachments>\n以下文件已上传，需要时用 read 工具按路径读取：\n{}\n</attachments>",
+            lines.join("\n")
+        ),
+    }
 }
 
 /// 一次请求的解析结果。
@@ -359,6 +393,24 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             respond(&mut stream, 200, "text/plain; charset=utf-8", &cors, b"ok")
         }
         ("POST", "/api/turn") => stream_turn(&mut stream, &cors, &request),
+        ("POST", "/api/attachments") => {
+            let name = query_value(&request.query, "name").unwrap_or_else(|| "file".to_string());
+            reply(
+                &mut stream,
+                &cors,
+                attachments_api::save(&name, &request.body),
+            )
+        }
+        ("GET", "/api/attachments") => {
+            let id = query_value(&request.query, "id").unwrap_or_default();
+            let name = query_value(&request.query, "name").unwrap_or_else(|| "file".to_string());
+            match attachments_api::load(&id, &name) {
+                Ok((bytes, mime)) => respond(&mut stream, 200, &mime, &cors, &bytes),
+                Err(message) => {
+                    respond_json(&mut stream, &cors, 404, &json!({ "message": message }))
+                }
+            }
+        }
         ("POST", "/api/turn/cancel") => {
             sessions_api::cancel_turn();
             reply(&mut stream, &cors, Ok(json!({"cancelled": true})))
@@ -679,6 +731,7 @@ fn stream_turn(stream: &mut TcpStream, cors: &str, request: &Request) -> Result<
 mod tests {
     use super::query_value;
     use super::session_route;
+    use serde_json::json;
 
     /// 会话路由要能区分集合、单条与动作。
     #[test]
@@ -693,6 +746,15 @@ mod tests {
             Some(("oh-1".to_string(), "model".to_string()))
         );
         assert_eq!(session_route("/api/sessions/"), None);
+    }
+
+    /// 附件句柄只认附件目录下的路径；越界路径不拼进正文。
+    #[test]
+    fn attachments_outside_home_are_ignored() {
+        let value = json!({
+            "attachments": [{ "name": "x", "bytes": 1, "path": "/etc/passwd" }]
+        });
+        assert_eq!(super::with_attachments("hi".to_string(), &value), "hi");
     }
 
     /// 查询串取值只认完整键名。

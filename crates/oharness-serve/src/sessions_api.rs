@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use serde_json::{Value, json};
@@ -125,6 +125,18 @@ static SESSIONS: OnceLock<Sessions> = OnceLock::new();
 /// 正在跑的轮次发现值变了就停。用纪数而不是布尔量，是为了避免上一轮遗留的中断
 /// 误伤下一轮，也不需要为每个会话维护一份状态。
 static CANCEL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// 是否已有一次压缩在跑；重复请求直接拒，而不是排队再压一次。
+static COMPACTING: AtomicBool = AtomicBool::new(false);
+
+/// 压缩锁的释放守卫，出入路径都靠它复位。
+struct CompactingGuard;
+
+impl Drop for CompactingGuard {
+    fn drop(&mut self) {
+        COMPACTING.store(false, Ordering::SeqCst);
+    }
+}
 
 /// 请求中断当前正在跑的轮次；它会在下一个步边界或下一段流停下。
 pub fn cancel_turn() {
@@ -399,6 +411,10 @@ impl Sessions {
     /// @param id 会话 id。
     /// @param focus 希望重点保留的内容。
     pub fn compact(&self, id: &str, focus: Option<&str>) -> Result<Value, String> {
+        if COMPACTING.swap(true, Ordering::SeqCst) {
+            return Err("正在压缩，请稍候".to_string());
+        }
+        let _guard = CompactingGuard;
         let state = self.ensure(id)?;
         let mut agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
         let epoch = CANCEL_EPOCH.load(Ordering::SeqCst);

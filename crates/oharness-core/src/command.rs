@@ -26,6 +26,8 @@ pub enum CommandKind {
     Help,
     /// 压缩上下文。
     Compact,
+    /// 选本地文件作为附件。
+    Attach,
 }
 
 /// 一条指令的目录项。
@@ -107,6 +109,15 @@ pub fn commands() -> Vec<CommandDescriptor> {
             description: "开一个干净的会话".to_string(),
             icon: "plus-outline".to_string(),
             kind: CommandKind::New,
+            input_hint: None,
+        },
+        CommandDescriptor {
+            name: "file".to_string(),
+            aliases: vec!["文件".to_string()],
+            title: "文件".to_string(),
+            description: "选本地文件作为附件".to_string(),
+            icon: "paperclip-outline".to_string(),
+            kind: CommandKind::Attach,
             input_hint: None,
         },
         CommandDescriptor {
@@ -313,6 +324,15 @@ mod tests {
         assert_eq!(row.name, "thinking");
         assert_eq!(row.kind, CommandKind::Thinking);
         assert_eq!(row.input_hint.as_deref(), Some("<档位>"));
+    }
+
+    /// 文件指令用中文别名可解析，动作是选文件。
+    #[test]
+    fn file_command_resolves_by_alias() {
+        let rows = commands();
+        let row = resolve("文件", &rows).expect("别名应当命中");
+        assert_eq!(row.name, "file");
+        assert_eq!(row.kind, CommandKind::Attach);
     }
 
     /// 空名字不是指令。

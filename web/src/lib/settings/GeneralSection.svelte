@@ -151,6 +151,22 @@
     settings.sessionRows = Math.min(99, Math.max(1, Math.floor(raw)));
     applySettings();
   }
+
+  /** 单次附件数：取整后夹取 1–100。 */
+  function setAttachmentMaxFiles(event: Event): void {
+    const raw = Number((event.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(raw)) return;
+    settings.attachmentMaxFiles = Math.min(100, Math.max(1, Math.floor(raw)));
+    applySettings();
+  }
+
+  /** 单文件上限：取整后夹取 1–50 MiB，与服务端硬上限一致。 */
+  function setAttachmentMaxMiB(event: Event): void {
+    const raw = Number((event.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(raw)) return;
+    settings.attachmentMaxMiB = Math.min(50, Math.max(1, Math.floor(raw)));
+    applySettings();
+  }
 </script>
 
 <div class="section">
@@ -244,6 +260,41 @@
       value={settings.sessionRows}
       oninput={setSessionRows}
     />
+  </div>
+
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">单次拖入文件数</div>
+      <div class="row-desc">一次拖入最多接收几个附件；超出的会提示跳过</div>
+    </div>
+    <input
+      class="number"
+      type="number"
+      min="1"
+      max="100"
+      aria-label="单次拖入文件数"
+      value={settings.attachmentMaxFiles}
+      oninput={setAttachmentMaxFiles}
+    />
+  </div>
+
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">单个文件大小上限</div>
+      <div class="row-desc">超过上限的文件在拖入时直接跳过，不会上传</div>
+    </div>
+    <div class="measure">
+      <input
+        class="number"
+        type="number"
+        min="1"
+        max="50"
+        aria-label="单个文件大小上限"
+        value={settings.attachmentMaxMiB}
+        oninput={setAttachmentMaxMiB}
+      />
+      <span class="unit">MB</span>
+    </div>
   </div>
 
   <div class="row">
@@ -390,6 +441,14 @@
     font-weight: 400;
     line-height: 18px;
     color: var(--dsw-alias-label-tertiary);
+  }
+
+  /* 带单位的数值行：数字框 + 单位文字。 */
+  .measure {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
   }
 
   /* 默认会话条数输入框：窄宽右对齐，数字等宽。 */

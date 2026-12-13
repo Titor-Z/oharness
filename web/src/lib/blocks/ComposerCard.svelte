@@ -8,12 +8,20 @@
   import PermissionPanel from "@/lib/blocks/PermissionPanel.svelte";
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
+  import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
   import { commands, detectTrigger, parseCommand } from "@/lib/conversation/commands.svelte.ts";
   import type { TriggerHit } from "@/lib/conversation/commands.svelte.ts";
   import type { MenuItem } from "@/lib/blocks/menuItem.ts";
   import CommandMenu from "@/lib/blocks/CommandMenu.svelte";
   import DraftEditor from "@/lib/composer/DraftEditor.svelte";
+  import AttachmentRail from "@/lib/composer/AttachmentRail.svelte";
+  import DropOverlay from "@/lib/composer/DropOverlay.svelte";
+  import { attachments } from "@/lib/composer/attachments.svelte.ts";
+  import { installComposerDrop } from "@/lib/composer/dropEvents";
+  import type { AttachmentRef } from "@/lib/api/attachmentsClient";
+  import FilePreview from "@/lib/composer/FilePreview.svelte";
+  import type { DraftAttachment } from "@/lib/composer/attachments.svelte.ts";
   import { references } from "@/lib/conversation/references.svelte.ts";
   import type { Chip } from "@/lib/composer/chipMeta";
   import { effortLabel } from "@/lib/conversation/presentation";
@@ -35,8 +43,8 @@
   interface Props {
     /** 占位文案。 */
     placeholder?: string;
-    /** 发送回调。 */
-    onSend?: (text: string) => void;
+    /** 发送回调；返回 false 表示未发送（例如缺少工作区），草稿与附件要保留。 */
+    onSend?: (text: string, attachments: AttachmentRef[]) => boolean | void;
     /** 中断回调；运行中显示停止按钮。 */
     onStop?: () => void;
     /** 是否正在等待回复；为真时禁止再次发送。 */
@@ -121,14 +129,67 @@
   let paletteQuery = $state("");
   /** 被 Esc 关掉的触发片段；同片段重新出现时不自动弹回。 */
   let paletteDismissed = $state<TriggerHit | null>(null);
+  /** 菜单是 `+` 按钮开出来的合成菜单：没有触发片段，落点取光标。 */
+  let paletteSynth = $state(false);
+  /** 合成菜单的一次性豁免：草稿未变时的那次无触发重算不关菜单。 */
+  let paletteSynthDraft: string | null = $state(null);
   /** 卡片根元素；用于判定点击是否落在卡片与外层弹窗内。 */
   let cardRoot: HTMLDivElement | undefined = $state();
+  /** 隐藏的文件选择框；`/文件` 与 `+` 菜单里的「文件」行共用。 */
+  let fileInput = $state<HTMLInputElement>();
+
+  /** 是否正拖着文件悬在页面上。 */
+  let dragActive = $state(false);
+
+  /** 正在预览的草稿附件；null 表示没开预览。 */
+  let preview = $state<DraftAttachment | null>(null);
 
   onMount(() => {
     void models.load();
     void commands.ensure();
     void workspaces.load();
+    return installComposerDrop(
+      () => !busy,
+      (files) => addFiles(files),
+      (active) => (dragActive = active),
+    );
   });
+
+  /**
+   * 拖入的文件先按设置筛选：超大小的跳过，超数量的只收前几个。
+   * @param files 拖入的文件列表。
+   */
+  function addFiles(files: readonly File[]): void {
+    const maxFiles = Math.max(1, settings.attachmentMaxFiles);
+    const maxBytes = Math.max(1, settings.attachmentMaxMiB) * 1024 * 1024;
+    const usable = files.filter((file) => file.size > 0);
+    const oversized = usable.filter((file) => file.size > maxBytes);
+    const selected = usable.filter((file) => file.size <= maxBytes).slice(0, maxFiles);
+    const overflow = usable.length - oversized.length - selected.length;
+    if (oversized.length > 0) {
+      showNotice(`有 ${oversized.length} 个文件超过 ${settings.attachmentMaxMiB} MB，已跳过`);
+    } else if (overflow > 0) {
+      showNotice(`一次最多 ${maxFiles} 个文件，已加入前 ${selected.length} 个`);
+    }
+    if (selected.length > 0) attachments.add(selected);
+  }
+
+  /**
+   * 打开系统文件选择框；运行中不开。
+   */
+  function pickFiles(): void {
+    if (busy || fileInput === undefined) return;
+    fileInput.click();
+  }
+
+  /**
+   * 选完文件后交给同一条附件入口，并清空值以便重选同一个文件。
+   */
+  function onFilesPicked(): void {
+    if (fileInput === undefined || fileInput.files === null) return;
+    addFiles([...fileInput.files]);
+    fileInput.value = "";
+  }
 
   /**
    * 显示一条提示，几秒后自动清除。
@@ -176,7 +237,7 @@
     return effortLabel(level);
   });
 
-  const empty = $derived(draft.trim() === "" || busy);
+  const empty = $derived((draft.trim() === "" && attachments.ready.length === 0) || busy);
 
   /** 光标位置；补全与执行都要按它切分草稿。 */
   let caretAt = $state(0);
@@ -207,8 +268,7 @@
     if (paletteKind === null) return;
     const onPointerDown = (event: PointerEvent): void => {
       if (cardRoot?.contains(event.target as Node) === true) return;
-      paletteDismissed = paletteHit;
-      closePalette();
+      dismissPalette();
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
@@ -233,9 +293,13 @@
   function refreshPalette(text: string, caret: number): void {
     const hit = detectHit(text, caret);
     if (hit === null) {
+      // 按钮刚把菜单打开时，恢复焦点会立刻重算一次未改动的草稿，这一下不能关掉它。
+      if (paletteSynth && text === paletteSynthDraft) return;
       closePalette();
       return;
     }
+    paletteSynth = false;
+    paletteSynthDraft = null;
     if (
       paletteDismissed !== null &&
       paletteDismissed.start === hit.hit.start &&
@@ -270,11 +334,27 @@
     return at.start > slash.start ? { kind: "at", hit: at } : { kind: "slash", hit: slash };
   }
 
-  /** 打开 `/` 菜单（`+` 按钮同一入口）。 */
+  /** 打开/收起 `/` 菜单：按钮开出来的菜单不往草稿里写字符。 */
   function openPalette(): void {
     notice = null;
     editor?.focus();
-    editor?.insertText("/");
+    if (paletteKind === "slash") {
+      closePalette();
+      return;
+    }
+    paletteDismissed = null;
+    paletteSynth = true;
+    paletteSynthDraft = draft;
+    paletteKind = "slash";
+    paletteHit = {
+      start: caretAt,
+      query: "",
+      leading: draft.slice(0, caretAt).trim() === "",
+      quoted: false,
+    };
+    paletteQuery = "";
+    paletteActive = 0;
+    void commands.ensure();
   }
 
   /** 关闭菜单。 */
@@ -282,6 +362,19 @@
     paletteKind = null;
     paletteHit = null;
     paletteQuery = "";
+    paletteSynth = false;
+    paletteSynthDraft = null;
+  }
+
+  /**
+   * 用户主动收起菜单：记下被关掉的触发片段，同片段不自动弹回。
+   *
+   * 按钮开出来的合成菜单没有触发片段，它那个空的 hit 会与任何位置 0、空查询的
+   * `/` 或 `@` 撞上，把后续的菜单永久拦住，所以这种情况下不记。
+   */
+  function dismissPalette(): void {
+    paletteDismissed = paletteSynth ? null : paletteHit;
+    closePalette();
   }
 
   /**
@@ -302,24 +395,34 @@
   function acceptRow(row: MenuItem): void {
     const hit = paletteHit;
     if (hit === null || editor === undefined) return;
+    // 按钮开的合成菜单没有触发片段：落点收在光标处，起点与终点重合。
+    const synth = paletteSynth;
+    const start = synth ? caretAt : hit.start;
     const after = draft.slice(caretAt);
+    // 合成菜单下只有空草稿才当「整段是指令」执行，否则会把已有文字一并清掉。
+    const leading = synth ? draft.trim() === "" : hit.leading;
     closePalette();
-    if (row.kind === "command" && hit.leading) {
+    if (row.kind === "attach") {
+      editor.replaceText(start, caretAt, "");
+      pickFiles();
+      return;
+    }
+    if (row.kind === "command" && leading) {
       void runCommand({ name: row.name, rawInput: after.trim() });
       return;
     }
     switch (row.kind) {
       case "command":
-        editor.insertChip({ kind: "command", text: `/${row.name}`, label: `/${row.name}` }, hit.start, caretAt);
+        editor.insertChip({ kind: "command", text: `/${row.name}`, label: `/${row.name}` }, start, caretAt);
         break;
       case "skill":
-        editor.insertChip({ kind: "skill", text: `/${row.name}`, label: `/${row.name}` }, hit.start, caretAt);
+        editor.insertChip({ kind: "skill", text: `/${row.name}`, label: `/${row.name}` }, start, caretAt);
         break;
       case "session":
         // 会话引用只发 `@session:<id>`，正文由服务端在 v2 展开。
         editor.insertChip(
           { kind: "session", text: `@session:${row.name}`, label: row.title },
-          hit.start,
+          start,
           caretAt,
         );
         break;
@@ -332,7 +435,7 @@
             text: mentionText(path),
             label: path,
           },
-          hit.start,
+          start,
           caretAt,
         );
         if (row.kind === "file" && cwd !== null) references.confirm(cwd, path);
@@ -435,8 +538,7 @@
         return true;
       }
       case "Escape":
-        paletteDismissed = paletteHit;
-        closePalette();
+        dismissPalette();
         return true;
       default:
         return false;
@@ -458,12 +560,19 @@
    */
   function send(): void {
     if (empty) return;
+    if (attachments.uploading) {
+      showNotice("附件还在上传，请稍候");
+      return;
+    }
     const text = editor?.readText() ?? draft;
+    const refs = attachments.ready;
     const line = parseCommand(text);
     if (line === null) {
-      onSend?.(text);
+      const accepted = onSend?.(text, refs) !== false;
+      if (!accepted) return;
       closePalette();
       clearDraft();
+      attachments.reset();
       return;
     }
     void runCommand(line);
@@ -505,6 +614,9 @@
         break;
       case "compact":
         await compactNow(line.rawInput.trim());
+        break;
+      case "attach":
+        pickFiles();
         break;
     }
     clearDraft();
@@ -605,12 +717,19 @@
       showNotice("当前没有会话，先发一条消息");
       return;
     }
+    if (conversation.compacting) {
+      showNotice("正在压缩，请稍候");
+      return;
+    }
+    conversation.compacting = true;
     try {
-      const text = await commands.compact(id, focus);
-      showNotice(text);
+      await commands.compact(id, focus);
+      // 压缩卡由历史回放渲染，不再弹一次性提示。
       await sessions.open(id);
     } catch (error) {
       showNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      conversation.compacting = false;
     }
   }
 </script>
@@ -622,6 +741,17 @@
     因此三个小弹窗与 `/` `@` 菜单放在卡片外、与本壳同层，几何仍由本壳定位。
   -->
   <div class="glass-surface flex w-full flex-col gap-3 rounded-[28px] pt-2">
+    {#if attachments.items.length > 0}
+      <AttachmentRail
+        items={attachments.items}
+        onRemove={(key) => {
+          if (preview?.key === key) preview = null;
+          attachments.remove(key);
+        }}
+        onRetry={(key) => attachments.retry(key)}
+        onOpen={(item) => (preview = item)}
+      />
+    {/if}
     <DraftEditor
       bind:this={editor}
       {placeholder}
@@ -631,19 +761,23 @@
     />
 
     {#if notice !== null}
-      <p class="px-3.5 text-[12px]/[18px] text-caption" role="status">{notice}</p>
+      <div class="notice-bubble glass-surface" role="status">{notice}</div>
     {/if}
 
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3 px-2 pt-1 pb-2">
       <div class="flex min-w-0 items-center gap-1">
         <button
           type="button"
-          class="grid size-8 place-items-center rounded-full border-0 bg-selector text-ink transition-opacity duration-100 hover:opacity-90"
+          class="grid size-8 place-items-center rounded-full border-0 bg-selector text-ink transition-opacity duration-100 hover:opacity-90 disabled:cursor-default disabled:opacity-40"
           aria-label="添加文件或调用指令"
+          aria-haspopup="listbox"
+          aria-expanded={paletteKind === "slash" && paletteSynth}
+          disabled={busy}
           onclick={openPalette}
         >
           <Icon glyph="plus-outline" weight="medium" size={14} />
         </button>
+        <input bind:this={fileInput} type="file" multiple hidden onchange={onFilesPicked} />
         <button
           type="button"
           class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
@@ -731,10 +865,48 @@
       onHover={(index) => (paletteActive = index)}
     />
   {/if}
+
+  <DropOverlay open={dragActive} disabled={busy} maxFiles={settings.attachmentMaxFiles} maxMiB={settings.attachmentMaxMiB} />
+  <FilePreview item={preview} onClose={() => (preview = null)} />
 </div>
 
 
 <style>
+  /* 提示冒泡：贴在卡片上方，自动消失；不挤占输入区布局。 */
+  .notice-bubble {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    z-index: 30;
+    box-sizing: border-box;
+    max-width: min(560px, calc(100vw - 32px));
+    padding: 6px 12px;
+    border-radius: var(--dsw-radius-lg);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+    transform: translateX(-50%);
+    animation: notice-pop 120ms ease-out;
+  }
+
+  @keyframes notice-pop {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 4px);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notice-bubble {
+      animation: none;
+    }
+  }
+
   /* 权限 / 模型 / 思考档的小弹窗：贴在按钮行上方，左侧 chip 靠左、右侧 chip 靠右。 */
   .popover {
     position: absolute;
