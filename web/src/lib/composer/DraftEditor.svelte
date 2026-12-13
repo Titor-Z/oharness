@@ -101,11 +101,16 @@
     publish();
   }
 
-  /** 同步状态给宿主。 */
+  /**
+   * 同步状态给宿主。
+   *
+   * 空态按「去掉空白」判：删光内容后浏览器会留下一个 `<br>` 撑高（它读回来是一个换行），
+   * 按字面判断就会把占位符永久藏掉。
+   */
   function publish(): void {
     if (root === null) return;
     const text = serialize(readNodes(root));
-    empty = text === "";
+    empty = text.trim() === "";
     onDraft?.(text);
     onCaret?.({ text, caret: caretOffset(root) });
   }
@@ -262,6 +267,7 @@
 <style>
   /* 尺寸照 dsh `InputBar.module.css` 的 `.input`：4px 上内边距、左 14、右 8。 */
   .draft {
+    position: relative;
     box-sizing: border-box;
     min-height: 52px;
     padding: 4px 8px 0 14px;
@@ -275,10 +281,18 @@
     overflow-wrap: anywhere;
   }
 
-  /* 占位符：contenteditable 没有 placeholder 属性，用空态标记挂伪元素。 */
+  /*
+   * 占位符：contenteditable 没有 placeholder 属性，用空态标记挂伪元素。
+   * 必须绝对定位：留在行内流里的话，光标会被它推到它后面（空框聚焦时光标不在最左）。
+   * 绝对定位的包含块是内边距盒，因此用与正文相同的内边距对齐首行。
+   */
   .draft[data-empty="true"]::before {
     content: attr(data-placeholder);
+    position: absolute;
+    inset: 0;
+    padding: 4px 8px 0 14px;
     color: var(--dsw-alias-label-caption);
     pointer-events: none;
+    white-space: pre-wrap;
   }
 </style>

@@ -490,3 +490,54 @@
 - 焦点：搜索栏是可选入口，不自动抢焦点（否则句子中间打 `@` 会中断输入）；但一旦点进去，上下键 / 回车 / Esc 必须由同一套 `paletteKey` 接住，且 Esc 后要把焦点交还编辑器——否则后续输入落进已卸载的输入框。
 - 命名：类名用 `filter-*`。原本写成 `search-*`，与左栏搜索框的 `.search-input` 撞名，实测里取到的是左栏那个框，白白排查一轮。
 - 校验：`svelte-check` 0/0。CDP 实测：30 次下键后 `scrollTop 823`、高亮行始终可见；搜索栏 `docs` 收到 21 行；Esc 关闭且焦点回编辑器；重新触发筛选词回到空、69 行；回车插入 `@docs/Release.md`。
+
+### 议题四十二：输入框占位与换行、玻璃弹窗在 Chromium 里丢模糊（TL20261213T191754）
+
+- 现象一（用户）：空输入框聚焦后光标不在最左，占位文案像真的内容一样把光标推到它后面。
+- 现象二（用户）：输入框不支持换行，Shift+Enter 没有反应。
+- 现象三（用户）：输入区上方那排 chip（`/`、`@`、模型、工作区、权限）的弹窗在 macOS Safari 上是磨砂玻璃，在 Windows 的 WebView 上磨砂消失、只剩透明（用户怀疑是 webkit 与 Chromium 的差异）。
+- 成因一：占位符是 `DraftEditor.svelte` 里 `.draft[data-empty="true"]::before`，它是 contenteditable 根内的行内内容，光标按行内流排在它之后。占位符必须绝对定位、退出编辑流。
+- 成因二：Shift+Enter 与 `beforeinput` 的 `insertLineBreak` 都只往文档模型塞一个 `\n` 文本节点，`renderNodes` 又原样写回文本节点。`white-space: pre-wrap` 能渲染行内换行，但块尾的 `\n` 不产生新行，所以在末尾按 Shift+Enter 视觉上没有变化（句中换行其实是生效的）。另 `dirtyStructure` 把 `<br>` 判为脏节点，直接插 `<br>` 会被回写抹掉。
+- 成因三之一（确定，代码级）：`ComposerCard.svelte` 的卡片根自己是 `.glass-surface`，`.popover` 与 `CommandMenu` 是它的子元素。Chromium 里带 `backdrop-filter` 的元素会成为后代的 backdrop root，后代只能采样本层；卡片底色是 12% 白，采出来是一块纯色，于是「磨砂变透明」。WebKit 对嵌套 `backdrop-filter` 不做这层裁剪，所以 Safari 正常。
+- 成因三之二（待用户确认宿主）：工作区菜单并不在玻璃卡片里，它若同样丢模糊，只能是宿主没有合成 `backdrop-filter`（WebView2 关闭 GPU 合成、透明窗口等）。这条只能靠兜底材质，不能靠修嵌套。
+- 决定：占位符改绝对定位；换行改为把 `\n` 渲染成 `<br>` 并给末行一个哨兵 `<br>`；`ComposerCard` 增加一层不涂色的 shell，弹窗与指令菜单与卡片平级（几何不变）；`.glass-surface` 补 `@supports not (backdrop-filter)` 的近实心兜底材质。
+- 实现一（占位符）：`.draft` 加 `position: relative`，`[data-empty="true"]::before` 改 `position: absolute; inset: 0` 并补与正文相同的内边距 `4px 8px 0 14px`。绝对定位的包含块是内边距盒，因此 `inset: 0` 之后照抄内边距即与首行文字对齐。
+- 实现二（换行）：文档模型仍只用 `\n`，`renderNodes` 把它切成文本 + `<br>`；模型末尾是换行时补一个 `data-eol` 的哨兵 `<br>`，空末行才有行盒放光标。`readNodes` / `dirtyStructure` 跳过哨兵，`setCaret` 把 `<br>` 记作 1 个字符、末偏移落到哨兵之前。`readNodes` 原来的「末尾换行一律裁掉」改为只裁块级元素补出来的那个换行（否则 `a\n` 会被读回 `a`，往返不闭合）。
+- 实现三（玻璃）：`ComposerCard.svelte` 卡片外包一层不涂色、不模糊的 `.composer-shell`，`.popover` 与 `CommandMenu` 移到 shell 下与卡片平级；几何仍由 shell 定位（shell 高度即卡片高度），外点判定改绑 shell 根，否则点菜单行会先被当成外部点击。`app.css` 的 `.glass-surface` / `.glass-bar` 补 `@supports not ((backdrop-filter) or (-webkit-backdrop-filter))` 的近实心兜底。
+- 校验：`npx svelte-check` 0/0。CDP 实测（Chrome 150 headless 9222 + 5173）：空态聚焦后 `caretNode=DIV`、`caretOffset=0`、`::before` 为 `absolute`；`ab` + Shift+Enter + `c` + Shift+Enter + `d` 得到 `innerText` `ab\nc\nd`、高度 76，末尾再按一次 Shift+Enter 高度 76→100 且 DOM 为 `d<br><br data-eol>`；权限弹窗与 `@` 菜单都是 `.composer-shell` 的直接子元素，祖先链上无 `backdrop-filter` / `filter` / `opacity`，弹窗距卡底 48px、左 8、宽 340，菜单距卡顶 4px 且与卡片同宽，点弹窗内部不再被判定为外部点击。
+- 待确认：Windows 上丢磨砂的宿主若是 WebView2（而非浏览器），多半是宿主没有合成 `backdrop-filter`，此时只会命中兜底材质（近实心），拿不到真模糊；需要用户回报宿主与 `CSS.supports('backdrop-filter','blur(2px)')` 的结果再定是否抬高 Windows 侧 alpha。
+
+### 议题四十三：Windows 上路径解析与「没有工作区」的入口（TL20261213T195404）
+
+- 现象（用户）：Windows 上目录选择器什么路径都找不到；`@` 也没有候选。
+- 用户定的两条硬约束：默认工作目录就是**空**，不得拼接 `.oharness` 之类的后缀；用户进入应用应**先自己建工作区**，系统不做隐式默认。
+- 诊断：上一轮把主目录顺序改成 `HOME` 优先是错的——Windows 原生没有 `HOME`，而从 Git Bash/MSYS 起的进程会把它设成 `/c/Users/x` 这种 POSIX 形态，`std::fs` 解不了，于是缺省层、`places` 全部失效；配置根也因 `home_directory()` 变化而搬家，旧工作区与会话看起来「消失」。另有一处 UI 假设：面包屑与 `leafName` 只按 `/` 切分，`C:\...` 会被当成一整段。
+- 决定一：路径解析按平台来——主目录顺序 Windows 是 `USERPROFILE` → `HOMEDRIVE`+`HOMEPATH` → `HOME`，候选必须绝对且存在；缺省层不再用主目录，改成盘符根（Windows `C:\`，非 Windows `/`），并给出盘符枚举 `drives`。
+- 决定二：入口路径统一归一化（`C:` → `C:\`、去 `\\?\`），前端补「磁盘」组与双分隔符面包屑。
+- 决定三：没有登记工区时芯片显示「新建工作区」，点击直接开目录选择器；发送在落点为空时拦截并打开选择器，不拿服务端进程目录当 cwd。
+- 两个不同概念（用户强调，务必分清）：**工作目录**是用户在对话里选的那个目录，干活的地方；**`~/.oharness`** 是程序自己的保留隐藏目录，配置、库、会话、技能、预设全在里面（`OHARNESS_HOME` 仅供测试/多实例隔离）。两者没有任何关联，缺省层不得拼 `.oharness`，工作区逻辑也不得读写程序目录。旧位置 `<cwd>/.oharness/sessions` 的搬运由 `sessions::migrate_legacy` 负责，与工作区无关。
+- 校验：`cargo test -p oharness-serve` 16 全绿（新增 `bare_drive_detection` / `normalize_strips_verbatim` / `default_root_is_slash_off_windows`）、`cargo test -p oharness-core` 151 全绿、`cargo fmt --check` 通过、`npx svelte-check` 0/0。实跑：`GET /api/fs/list` 缺省层 `/`、`drives: []`、`places` 四项、子目录路径无 `~`；把 `OHARNESS_HOME` 指向空目录后 CDP 实测芯片为「新建工作区」、点击弹出「选择工作目录」。
+
+### 议题四十四：能力只做全局级、旧会话不搬迁（TL20261213T221704）
+
+- 决定一（用户）：现阶段不做项目级 MCP 与技能，能力只有全局级，全部落在程序保留目录 `~/.oharness/skills`、`~/.oharness/mcp.json`、`~/.oharness/presets`。
+- 决定二（用户）：旧版本数据不搬，旧版本直接作废。
+- 实现：`capabilities/paths.rs` 删掉四个项目级路径函数；`skills::Source::Project` 删除，`scan` / `find` / `body` 去掉 `cwd` 参数；`presets::load`、`mcp::load` 只读用户目录；`tool::McpTool` 去掉 `cwd` 字段；`capabilities_api`、`commands_api` 删掉不再使用的 `cwd()`；`sessions::migrate_legacy` 与其测试删除，`server.rs` 与 `sessions_api.rs` 不再调用，`sessions.rs` 的模块注释改为「只认 `~/.oharness/sessions`」。
+- 文案同步：设置页「内置插件」说明、`capabilitiesClient.ts`、`presets.svelte.ts`、`docs/spec/capabilities.md`、`docs/spec/config.md` 都改成「只有全局级 / 不再搬迁」。
+- 校验：`cargo test --workspace` 185 全绿、`cargo fmt --check` 通过、`npx svelte-check` 0/0。实测：`/api/capabilities` 的 `paths.home/skills/presets` 与 `mcp.file` 全在 `/Users/titor/.oharness`；把服务跑在一个自带 `.oharness/skills/demo/SKILL.md` 与 `.oharness/mcp.json` 的工作目录里，`skills` 仍只有 `oharness-help`、`mcp servers` 为空，证明工作目录不再被读取。
+
+### 议题四十五：目录选择器的缺省层回主目录、左栏给盘符（TL20261213T232153）
+
+- 现象（用户，Windows）：内置的文件选择器默认落在 `C:\` 盘符根，不是用户主目录；左栏看不到「位置」与其它盘符；已登记工作区显示成 `\\?\C:\Users\foo…`，并有「目录不存在 ()」。
+- 诊断：前端是 vite 开发服务器（代码最新），`GET /api/fs/list` 由本机 Rust 服务执行；截图里的 verbatim 前缀与空「位置」与当前后端代码不一致，属旧二进制特征（M10h 之前的主目录顺序与去前缀逻辑）。重建后端后这两个现象应先消失。
+- 决定一（用户）：缺省层在所有系统上都必须是当前用户主目录 `~/`，推翻 M10h「缺省层＝盘符根」的那一半决定；主目录取不到时才回落盘符根 / `/`。
+- 决定二（用户）：左栏要有其它盘符；文案为「系统 (C:)」，可移动盘（U 盘）同样要列出，故引入 `windows-sys` 的 `GetDriveTypeW` 区分系统 / 本地 / 可移动 / 网络 / 光驱。
+- 决定三（用户）：首次打开按「设置里的默认工作区 → 上次工作区 → 主目录」定位；候选读不通时退回主目录，不让失效路径把对话框停在错误页。
+- 实现一（路径）：`paths.rs` 新增 `DriveKind` / `DriveRoot` / `drives()` / `drive_label()`，`default_root()` 改为 `home_directory()` 优先、`backup_root()` 给盘符兜底；`pick_default_root()` 是无环境依赖的纯函数，缺省层优先级单测落在它身上。
+- 实现二（接口）：`browse` 的 `drives` 改为 `{name, path, kind}`，文案由后端出；缺省层读不通时重试 `backup_root()`，显式路径仍原样报错（地址栏手输要靠它反馈）；错误文案里的路径改走 `shown()`，不再出现空括号或 `\\?\`。
+- 实现三（旧数据）：`workspaces_api::list()` 读到 verbatim 形态的登记项就回写成规范形态并落盘，消掉旧版本写进配置的 `\\?\C:\Users\foo`。
+- 实现四（前端）：`DirectoryDialog` 首次定位走 `settings.defaultWorkspace` → `workspaces.current` → 空串（后端缺省层）；空串不再发 `?path=`；「磁盘」组直接用后端文案并按 `kind` 取圆点色；位置 / 磁盘 / 工作区的选中判定改为去尾分隔符比较，`C:` 与 `C:\` 视为同一项。
+- 校验：`cargo test --workspace` 187 全绿（serve 18，新增 `default_root_prefers_home` / `drive_labels_name_the_kind` / `default_root_is_home_off_windows`，删掉 `default_root_is_slash_off_windows`）、`cargo fmt --check` 通过、`npx svelte-check` 0/0。macOS 实跑：`GET /api/fs/list` 缺省层 `/Users/titor`、`drives: []`、`places` 四项；`?path=` 空串同样落主目录；`?path=/nope` 报「目录不存在（/nope）」；把 `\\?\C:\Users\x` 写进登记表后 `GET /api/workspaces` 返回 `C:\Users\x`，重启后仍是规范形态。
+- 待跑：Windows 本机重建 `oharness-serve` 后复测「缺省层是 `C:\Users\<你>`」「左栏有 `系统 (C:)` 与其它盘」「插 U 盘出现 `可移动 (E:)`」「路径无 `\\?\`」。
+- 决定四（用户）：开发期让同一局域网内的 Windows 机器直接测前端与桥——`vite` 与 `oharness-serve` 都监听 `0.0.0.0`。`server.rs` 的 `bind()` 由 `127.0.0.1:{port}` 改为 `0.0.0.0:{port}`，启动文案同步；`vite.config.ts` 的 `server.host` 本就是 `true`，重启时显式带 `--host 0.0.0.0`。
+- 已知限制：`bridge.ts` 的默认桥地址仍是 `http://127.0.0.1:8788`，由浏览器解析。Windows 浏览器要连 Mac 上的桥，需把该地址指向 Mac 的局域网 IP（`window.__OHARNESS_BRIDGE__` 注入或改默认值）；要验证 Windows 盘符与路径，仍需在 Windows 上起后端。

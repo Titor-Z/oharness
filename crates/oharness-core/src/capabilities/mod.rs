@@ -128,7 +128,7 @@ mod tests {
     fn skills_scan_marks_builtin_and_respects_disabled() {
         let home = temp_home("skills");
         builtin::materialize(&home).expect("物化");
-        let scan = skills::scan(&home, None);
+        let scan = skills::scan(&home);
         let help = scan
             .skills
             .iter()
@@ -138,46 +138,13 @@ mod tests {
         assert!(help.model_invocable);
 
         skills::set_disabled(&home, &["oharness-help".to_string()]).expect("写停用");
-        let scan = skills::scan(&home, None);
+        let scan = skills::scan(&home);
         let help = scan
             .skills
             .iter()
             .find(|item| item.name == "oharness-help")
             .expect("停用后仍可见");
         assert!(help.disabled);
-    }
-
-    #[test]
-    fn project_skill_overrides_user_skill() {
-        let home = temp_home("override-home");
-        let project = temp_home("override-project");
-        let user_dir = paths::skills(&home).join("demo");
-        let project_dir = paths::project_skills(&project).join("demo");
-        std::fs::create_dir_all(&user_dir).expect("用户技能目录");
-        std::fs::create_dir_all(&project_dir).expect("项目技能目录");
-        std::fs::write(
-            user_dir.join("SKILL.md"),
-            "---\nname: demo\ndescription: 用户版\n---\n用户正文\n",
-        )
-        .expect("写用户技能");
-        std::fs::write(
-            project_dir.join("SKILL.md"),
-            "---\nname: demo\ndescription: 项目版\n---\n项目正文\n",
-        )
-        .expect("写项目技能");
-        let scan = skills::scan(&home, Some(&project));
-        let demo = scan
-            .skills
-            .iter()
-            .find(|item| item.name == "demo")
-            .expect("找到技能");
-        assert_eq!(demo.source, skills::Source::Project);
-        assert_eq!(demo.description, "项目版");
-        assert!(
-            scan.diagnostics
-                .iter()
-                .any(|line| line.contains("同名技能"))
-        );
     }
 
     #[test]
@@ -190,7 +157,7 @@ mod tests {
             "---\nname: Bad_Name\ndescription: x\n---\n正文\n",
         )
         .expect("写技能");
-        let scan = skills::scan(&home, None);
+        let scan = skills::scan(&home);
         assert!(scan.skills.is_empty());
         assert!(
             scan.diagnostics
@@ -203,7 +170,7 @@ mod tests {
     fn presets_load_and_validate() {
         let home = temp_home("presets");
         builtin::materialize(&home).expect("物化");
-        let table = presets::load(&home, None);
+        let table = presets::load(&home);
         let standard = table.get("standard").expect("标准预设");
         assert!(standard.usable());
         assert_eq!(standard.tools.len(), 4);
@@ -217,7 +184,7 @@ mod tests {
             "id = \"broken\"\nname = \"坏\"\ntools = [\"nope\"]\npolicy = \"read-only\"\n",
         )
         .expect("写坏预设");
-        let table = presets::load(&home, None);
+        let table = presets::load(&home);
         let broken = table.get("broken").expect("坏预设仍列出");
         assert!(!broken.usable());
         assert!(
@@ -240,7 +207,7 @@ mod tests {
           }
         }"#;
         std::fs::write(paths::mcp_file(&home), body).expect("写 mcp.json");
-        let config = mcp::load(&home, None);
+        let config = mcp::load(&home);
         let local = config
             .servers
             .iter()

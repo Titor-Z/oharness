@@ -25,13 +25,26 @@ export const CHIP_SELECTOR = "[data-chip]";
  */
 export function readNodes(root: HTMLElement): DocNode[] {
   const nodes: DocNode[] = [];
+  // 删光内容后浏览器会留下一个裸 `<br>` 撑高，它不是换行，是空文档标记。
+  const content = [...root.childNodes].filter((node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return true;
+    return !(node as HTMLElement).hasAttribute("data-eol");
+  });
+  const only = content[0];
+  if (content.length === 1 && only !== undefined && only.nodeName === "BR") return [];
+  /** 末尾那个换行是否由块级元素（浏览器自插的 `<div>`）补出来。 */
+  let blockBreak = false;
   const pushText = (value: string): void => {
     if (value === "") return;
+    blockBreak = false;
     const last = nodes[nodes.length - 1];
     if (last?.type === "text") last.value += value;
     else nodes.push({ type: "text", value });
   };
-  const pushBreak = (): void => pushText("\n");
+  const pushBreak = (fromBlock: boolean): void => {
+    pushText("\n");
+    blockBreak = fromBlock;
+  };
   const visit = (node: Node): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       pushText((node as Text).data.replace(/\u00a0/g, " "));
@@ -52,22 +65,25 @@ export function readNodes(root: HTMLElement): DocNode[] {
       return;
     }
     if (element.tagName === "BR") {
-      pushBreak();
+      // 末行哨兵只给光标一个落点，不属于文档模型。
+      if (element.hasAttribute("data-eol")) return;
+      pushBreak(false);
       return;
     }
     const block = element.tagName === "DIV" || element.tagName === "P";
     for (const child of element.childNodes) visit(child);
-    if (block) pushBreak();
+    if (block) pushBreak(true);
   };
   for (const child of root.childNodes) visit(child);
-  // 块级渲染会在末尾补一个换行，收尾时去掉。
-  while (nodes.length > 0) {
+  // 块级元素会在末尾补一个换行（它的内容本来就不以换行结束），收尾时去掉。
+  while (blockBreak && nodes.length > 0) {
     const last = nodes[nodes.length - 1];
     if (last === undefined || last.type !== "text") break;
     const value = last.value.endsWith("\n") ? last.value.slice(0, -1) : null;
     if (value === null) break;
     if (value === "") nodes.pop();
     else last.value = value;
+    break;
   }
   return nodes;
 }
@@ -125,12 +141,25 @@ export function createChipElement(chip: Chip): HTMLSpanElement {
  */
 export function renderNodes(root: HTMLElement, nodes: DocNode[]): void {
   const fragment = document.createDocumentFragment();
+  let tailBreak = false;
   for (const node of nodes) {
     if (node.type === "chip") {
       fragment.append(createChipElement(node.chip));
+      tailBreak = false;
       continue;
     }
-    if (node.value !== "") fragment.append(document.createTextNode(node.value));
+    // 换行渲染成 `<br>`：文本里的 `\n` 在块尾不产生新行，光标会没有地方停。
+    node.value.split("\n").forEach((part, index) => {
+      if (index > 0) fragment.append(document.createElement("br"));
+      if (part !== "") fragment.append(document.createTextNode(part));
+    });
+    tailBreak = node.value.endsWith("\n");
+  }
+  // 末尾是换行时补一个哨兵 `<br>`，空的末行才有行盒可以放光标。
+  if (tailBreak) {
+    const sentinel = document.createElement("br");
+    sentinel.setAttribute("data-eol", "");
+    fragment.append(sentinel);
   }
   root.replaceChildren(fragment);
 }
@@ -245,6 +274,16 @@ export function setCaret(root: HTMLElement, offset: number): void {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return false;
     const element = node as HTMLElement;
+    if (element.tagName === "BR") {
+      // 换行也是一个字符，占偏移 1；落在它之前就把光标放在它前面。
+      if (offset <= cursor) {
+        range.setStartBefore(element);
+        range.collapse(true);
+        return true;
+      }
+      cursor += 1;
+      return false;
+    }
     if (element.hasAttribute("data-chip")) {
       const length = (element.getAttribute("data-text") ?? "").length;
       if (cursor + length >= offset) {
@@ -260,10 +299,22 @@ export function setCaret(root: HTMLElement, offset: number): void {
   };
   let placed = false;
   for (const child of root.childNodes) if (walk(child)) { placed = true; break; }
-  // 空文档（或偏移落在最后）没有可落点：把光标放到根的开头。
   if (!placed) {
+    const tail = root.lastChild;
+    if (tail !== null && tail.nodeType === Node.ELEMENT_NODE) {
+      const element = tail as HTMLElement;
+      // 末尾哨兵：光标停在它前面（也就是空末行的行首），而不是跑到哨兵后面。
+      if (element.hasAttribute("data-eol")) {
+        range.setStartBefore(element);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return;
+      }
+    }
+    // 空文档落到开头，其余落到末尾。
     range.selectNodeContents(root);
-    range.collapse(true);
+    range.collapse(tail === null);
   }
   selection.removeAllRanges();
   selection.addRange(range);
@@ -279,6 +330,8 @@ export function dirtyStructure(root: HTMLElement): boolean {
     if (node.nodeType !== Node.ELEMENT_NODE) return true;
     const element = node as HTMLElement;
     if (element.hasAttribute("data-chip")) continue;
+    // 换行（含末行哨兵）是受控结构。
+    if (element.tagName === "BR") continue;
     return true;
   }
   return false;

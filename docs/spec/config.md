@@ -46,7 +46,7 @@
 | `defaultProvider` | string | `"deepseek"` | 新会话默认供应商 id |
 | `defaultModel` | string | 内置 DeepSeek 默认模型 | 新会话默认模型 id |
 | `enabledModels` | string[] | `[]`（全部） | 模型选择范围，支持 `provider/*` 与精确 id |
-| `server.port` | number | `8788` | 本地桥监听端口（8787 已被本地网关占用） |
+| `server.port` | number | `8788` | 本地桥监听端口（8787 已被本地网关占用）。绑 `0.0.0.0`，同一局域网内的其它机器可以直接访问；只在本机用时请自行限制防火墙 |
 | `agent.maxSteps` | number | `20` | 单轮最大步数 |
 | `agent.policy` | `"read-only"` \| `"workspace-write"` \| `"ask"` | `"read-only"` | 工具审批策略 |
 | `paths.sessions` | string | `"~/.oharness/sessions"` | 会话日志根目录，按工作区分列 |
@@ -177,8 +177,8 @@
 ## 七、会话目录
 
 默认 `~/.oharness/sessions/`，按工作区分子目录（工作区绝对路径的短哈希），
-`workspaces.json` 记录哈希到可读路径的映射。旧的 `<cwd>/.oharness/sessions` 在首次加载时
-一次性搬迁，写 `.migrated` 标记，不删除原文件。
+`workspaces.json` 记录哈希到可读路径的映射。旧版本写在 `<cwd>/.oharness/sessions` 下的会话
+不再搬迁（旧数据视为不需要），程序只认 `~/.oharness/sessions`。
 
 ## 八、HTTP 接口
 

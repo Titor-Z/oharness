@@ -85,6 +85,16 @@
 判定为后者覆盖前者，把标准属性删掉，产物只剩 `-webkit-`，Firefox 就没模糊了。顺序固定为
 `-webkit-` 在前、标准在后。
 
+**坑三：Chromium 里玻璃不能套玻璃。** 带 `backdrop-filter` 的元素会成为后代的 backdrop root，
+后代只能采样本层（也就是它那块 12% 的底色，采出来是纯色），于是「磨砂」变成「透明」。
+WebKit 不做这层裁剪，所以只会在 Chromium / WebView2 上暴露。浮层与它的祖先不能都带模糊：
+输入卡的三个小弹窗与 `/` `@` 菜单因此被移到卡片外的同层 shell 里（几何由 shell 定，不变）。
+
+**兜底：`@supports not (backdrop-filter)` 换近实心底。** 老内核或宿主关掉 GPU 合成时，模糊根本
+不会合成，12% 的白底就等于一块透明板。这时 `.glass-surface` / `.glass-bar` 改用
+`--color-glass-surface-fallback`（亮 `rgba(255,255,255,.92)`、暗 `rgba(28,29,34,.92)`）。
+若遇到「声明受支持但就是不糊」的宿主（部分 WebView2 配置），调高这一对 alpha，不要去改上面的主值。
+
 ## 七、怎么验
 
 1. 起 dev 服务，用页面自身主题参数 `?theme=dark` / `?theme=light`（不要用浏览器的强制深色）。

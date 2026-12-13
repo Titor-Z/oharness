@@ -105,8 +105,9 @@
   <div class="header">
     <h2 class="title">内置插件</h2>
     <p class="intro">
-      能力都是文件：技能在 <code>{data?.paths.skills ?? "~/.oharness/skills"}</code>，MCP 在
-      <code>{data?.mcp.file ?? "~/.oharness/mcp.json"}</code>，预设在工作目录或用户目录下的
+      能力都是文件，只在全局级（工作目录里不再读）：技能在
+      <code>{data?.paths.skills ?? "~/.oharness/skills"}</code>，MCP 在
+      <code>{data?.mcp.file ?? "~/.oharness/mcp.json"}</code>，预设在
       <code>presets/</code>。内置项已复制到用户目录，可以直接改；改过的项升级时不会被覆盖。
     </p>
   </div>

@@ -27,8 +27,9 @@
 | 配置 | `.nodb` 集合 `config` | 单文档 |
 | 会话索引 | `.nodb` 集合 `sessions` | 派生数据 |
 
-项目级能力（`<工作目录>/.oharness/skills/`、`.oharness/mcp.json`、`.oharness/presets/`）与用户级
-同名结构，**优先级 项目 > 用户 > 内置**。同名技能取高优先者，冲突记一条诊断。
+**只做全局级**：技能、预设、MCP 一律只从程序保留目录 `~/.oharness/`
+（`skills/`、`presets/`、`mcp.json`）读取。工作目录里不再读 `.oharness/`，也不存在
+「项目级优先」这一层；工作目录只是干活的地方，与程序配置无关。
 
 ## 三、内置项的物化与升级
 

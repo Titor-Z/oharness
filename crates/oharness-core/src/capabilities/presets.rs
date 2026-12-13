@@ -88,17 +88,12 @@ impl Table {
     }
 }
 
-/// 读用户级与项目级预设，同名 id 项目级优先。
-/// @param home 用户根目录。
-/// @param cwd 工作目录；`None` 表示只读用户级。
-pub fn load(home: &Path, cwd: Option<&Path>) -> Table {
+/// 读用户级预设：只看 `~/.oharness/presets`（现阶段不做项目级能力）。
+/// @param home 用户根目录（程序保留目录）。
+pub fn load(home: &Path) -> Table {
     let mut merged: Vec<Preset> = Vec::new();
     let mut diagnostics: Vec<String> = Vec::new();
-    let mut roots: Vec<(PathBuf, Source)> = Vec::new();
-    if let Some(directory) = cwd {
-        roots.push((paths::project_presets(directory), Source::Project));
-    }
-    roots.push((paths::presets(home), Source::User));
+    let roots: Vec<(PathBuf, Source)> = vec![(paths::presets(home), Source::User)];
     // 优先级高的先读；同名 id 后到的丢弃。
     for (root, source) in roots {
         for (preset, error) in read_root(home, &root, source) {

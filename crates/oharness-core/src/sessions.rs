@@ -1,8 +1,8 @@
-//! 会话目录布局：按工作区分列，并把旧位置的会话搬过来。
+//! 会话目录布局：按工作区分列。
 //!
 //! 布局：`<root>/<workspaceKey>/*.jsonl`，`<root>/workspaces.json` 记录
-//! `workspaceKey → 绝对路径`。旧位置 `<cwd>/.oharness/sessions` 只在首次加载时搬运，
-//! 原文件保留，并在旧目录写 `.migrated` 标记避免重复搬。
+//! `workspaceKey → 绝对路径`。`root` 恒为程序保留目录下的 `sessions`（`~/.oharness/sessions`），
+//! 与用户选的工作目录无关；旧版本的 `<cwd>/.oharness/sessions` 不再搬运。
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
@@ -98,50 +98,8 @@ pub fn find_log(root: &Path, id: &str) -> Result<Option<(PathBuf, String, String
     Ok(None)
 }
 
-/// 把旧位置 `cwd/.oharness/sessions` 的会话复制到新目录。
-///
-/// 返回搬过来的文件数；旧目录不存在或已搬过时返回 0。
-pub fn migrate_legacy(root: &Path, cwd: &Path) -> Result<usize, String> {
-    let legacy = cwd.join(".oharness").join("sessions");
-    if !legacy.is_dir() || legacy.join(".migrated").exists() {
-        return Ok(0);
-    }
-
-    let target = prepare(root, cwd)?;
-    let mut moved = 0;
-    let entries = fs::read_dir(&legacy)
-        .map_err(|error| format!("读取旧会话目录失败（{}）：{error}", legacy.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("遍历旧会话目录失败：{error}"))?;
-        let path = entry.path();
-        if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let Some(name) = path.file_name() else {
-            continue;
-        };
-        let destination = target.join(name);
-        if destination.exists() {
-            continue;
-        }
-        fs::copy(&path, &destination).map_err(|error| {
-            format!(
-                "会话复制失败（{} → {}）：{error}",
-                path.display(),
-                destination.display()
-            )
-        })?;
-        moved += 1;
-    }
-
-    fs::write(legacy.join(".migrated"), format!("{moved}"))
-        .map_err(|error| format!("迁移标记写入失败（{}）：{error}", legacy.display()))?;
-    Ok(moved)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::migrate_legacy;
     use super::prepare;
     use super::workspace_key;
 
@@ -160,22 +118,5 @@ mod tests {
         let directory = prepare(&root, &cwd).expect("应创建成功");
         assert!(directory.is_dir());
         assert!(root.join("workspaces.json").is_file());
-    }
-
-    #[test]
-    fn legacy_sessions_are_copied_once() {
-        let root = std::env::temp_dir().join(format!("oharness-legacy-{}", std::process::id()));
-        let cwd = root.join("project");
-        let legacy = cwd.join(".oharness").join("sessions");
-        std::fs::create_dir_all(&legacy).expect("旧目录应可创建");
-        std::fs::write(legacy.join("s1.jsonl"), "{}\n").expect("写会话应成功");
-
-        let moved = migrate_legacy(&root, &cwd).expect("迁移应成功");
-        assert_eq!(moved, 1);
-        assert!(legacy.join("s1.jsonl").is_file(), "原文件应保留");
-        assert!(legacy.join(".migrated").is_file());
-
-        let again = migrate_legacy(&root, &cwd).expect("重复迁移应成功");
-        assert_eq!(again, 0);
     }
 }

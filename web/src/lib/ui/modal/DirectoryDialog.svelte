@@ -9,6 +9,7 @@
     type WorkspaceEntry,
   } from "@/lib/api/workspacesClient";
   import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
+  import { settings } from "@/lib/settings/settings.svelte.ts";
 
   /**
    * 目录浏览器（文件资源管理器形态）。
@@ -61,18 +62,35 @@
   /** 已登记的常用位置。 */
   const savedWorkspaces = $derived<WorkspaceEntry[]>(workspaces.items);
 
-  /** 左栏的常用位置。 */
-  const PLACES: readonly { name: string; path: string; color: string }[] = [
-    { name: "主目录", path: "~", color: "var(--chip-file-fg)" },
-    { name: "桌面", path: "~/Desktop", color: "var(--chip-command-fg)" },
-    { name: "文稿", path: "~/Documents", color: "var(--chip-skill-fg)" },
-    { name: "下载", path: "~/Downloads", color: "var(--chip-dir-fg)" },
+  /** 左栏的快捷位：由后端按当前用户主目录给出，Windows 上是 `%USERPROFILE%\Desktop` 这类路径。 */
+  let places = $state<{ name: string; path: string }[]>([]);
+
+  /** 本机盘符根；非 Windows 为空。`name` 由后端给（如「系统 (C:)」）。 */
+  let drives = $state<{ name: string; path: string; kind: string }[]>([]);
+
+  /** 盘符类型对应的圆点色；未列出的类型共用默认色。 */
+  const DRIVE_COLORS: Readonly<Record<string, string>> = {
+    system: "var(--chip-command-fg)",
+    removable: "var(--chip-skill-fg)",
+  };
+
+  /** 快捷位圆点的情绪色，按顺序取。 */
+  const PLACE_COLORS: readonly string[] = [
+    "var(--chip-file-fg)",
+    "var(--chip-command-fg)",
+    "var(--chip-skill-fg)",
+    "var(--chip-dir-fg)",
   ];
 
-  /** 目录名：取路径最后一段。 */
+  /** 目录名：取路径最后一段（Windows 的反斜杠同样切）。 */
   function leafName(path: string): string {
-    const parts = path.split("/").filter((item) => item !== "");
-    return parts.at(-1) ?? "/";
+    const parts = path.split(/[\\/]+/).filter((item) => item !== "");
+    return parts.at(-1) ?? path;
+  }
+
+  /** 两处路径是否同一位置：尾部斜杠忽略，`C:` 与 `C:\` 视为一致。 */
+  function samePath(left: string, right: string): boolean {
+    return left.replace(/[\\/]+$/, "") === right.replace(/[\\/]+$/, "");
   }
 
   /**
@@ -116,14 +134,19 @@
   /** 当前可见行。 */
   const rows = $derived(rowsOf(listing, query));
 
-  /** 面包屑：只显示末三段，前面用省略号收口。 */
+  /** 面包屑：只显示末三段，前面用省略号收口；分隔符与盘符按实际路径走。 */
   const crumbs = $derived.by(() => {
-    const parts = pathInput.split("/").filter((item) => item !== "");
+    const text = pathInput;
+    const separator = text.includes("\\") ? "\\" : "/";
+    const drive = /^[A-Za-z]:[\\/]/.test(text) ? text.slice(0, 3) : null;
+    const head = drive ?? separator;
+    const body = drive === null ? text.replace(/^[\\/]+/, "") : text.slice(3);
+    const parts = body.split(/[\\/]+/).filter((item) => item !== "");
     const segments = parts.map((name, index) => ({
       name,
-      path: `/${parts.slice(0, index + 1).join("/")}`,
+      path: `${head}${parts.slice(0, index + 1).join(separator)}`,
     }));
-    return { segments: segments.slice(-3), clipped: segments.length > 3 };
+    return { segments: segments.slice(-3), clipped: segments.length > 3, separator };
   });
 
   /**
@@ -140,7 +163,10 @@
     }
     busy = true;
     try {
-      const result = await client.browse(target, { hidden: showHidden });
+      // 空串交给后端取缺省层（主目录），不再发 `?path=`。
+      const result = await client.browse(target === "" ? undefined : target, {
+        hidden: showHidden,
+      });
       cache.set(key, result);
       apply(result);
     } catch (caught) {
@@ -174,6 +200,8 @@
   function apply(result: BrowseResult): void {
     listing = result;
     pathInput = result.path;
+    places = result.places ?? [];
+    drives = result.drives ?? [];
     selected = null;
     active = -1;
     error = null;
@@ -303,8 +331,21 @@
   // 地址栏每敲一个字符就重读目录、把输入内容覆写回当前路径。
   onMount(() => {
     void workspaces.load();
-    void open();
+    void start();
   });
+
+  /**
+   * 首次定位：默认工作区 → 上次工作区 → 后端缺省层（主目录）。
+   * 候选读不通时退回缺省层，不让一个失效路径把整个对话框停在错误页。
+   */
+  async function start(): Promise<void> {
+    const target = [settings.defaultWorkspace, workspaces.current].find((item) => item !== "");
+    if (target !== undefined) {
+      await open(target);
+      if (listing !== null) return;
+    }
+    await open("");
+  }
 </script>
 
 <Modal width="min(760px, 100%)" labelledBy="directory-dialog-title" onClose={onCancel}>
@@ -328,28 +369,55 @@
   <div class="browser">
     <!-- 左栏：常用位置与已登记工作区。 -->
     <aside class="places" aria-label="常用位置">
-      <p class="places-title">位置</p>
-      {#each PLACES as place (place.path)}
+      {#if places.length > 0}
+        <p class="places-title">位置</p>
+      {/if}
+      {#each places as place, index (place.path)}
         <button
           type="button"
           class="place"
-          class:active={pathInput === place.path.replace("~", listing?.home ?? "~")}
+          class:active={samePath(pathInput, place.path)}
+          title={place.path}
           onclick={() => {
             addressEditing = false;
             void open(place.path);
           }}
         >
-          <span class="dot" style={`background:${place.color}`}></span>
+          <span
+            class="dot"
+            style={`background:${PLACE_COLORS[index % PLACE_COLORS.length]}`}
+          ></span>
           <span class="place-name">{place.name}</span>
         </button>
       {/each}
+      {#if drives.length > 0}
+        <p class="places-title">磁盘</p>
+        {#each drives as drive (drive.path)}
+          <button
+            type="button"
+            class="place"
+            class:active={samePath(pathInput, drive.path)}
+            title={drive.path}
+            onclick={() => {
+              addressEditing = false;
+              void open(drive.path);
+            }}
+          >
+            <span
+              class="dot"
+              style={`background:${DRIVE_COLORS[drive.kind] ?? "var(--chip-file-fg)"}`}
+            ></span>
+            <span class="place-name">{drive.name}</span>
+          </button>
+        {/each}
+      {/if}
       {#if savedWorkspaces.length > 0}
         <p class="places-title">工作区</p>
         {#each savedWorkspaces as workspace (workspace.path)}
           <button
             type="button"
             class="place"
-            class:active={pathInput === workspace.path}
+            class:active={samePath(pathInput, workspace.path)}
             title={workspace.path}
             onclick={() => {
               addressEditing = false;
@@ -396,7 +464,7 @@
                 {segment.name}
               </button>
               {#if index < crumbs.segments.length - 1}
-                <span class="sep">/</span>
+                <span class="sep">{crumbs.separator}</span>
               {/if}
             {/each}
             <button

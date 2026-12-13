@@ -18,6 +18,10 @@ export interface BrowseResult {
   parent: string | null;
   /** 主目录绝对路径，供「回到主目录」用。 */
   home: string;
+  /** 左栏快捷位（主目录 / 桌面 / 文稿 / 下载）；不存在的目录后端不返回。 */
+  places: { name: string; path: string }[];
+  /** 本机盘符根；非 Windows 为空数组。`name` 是后端给的文案（如「系统 (C:)」），`kind` 是盘符类型。 */
+  drives: { name: string; path: string; kind: string }[];
   /** 子目录。 */
   dirs: { name: string; path: string }[];
   /** 文件；只作展示，选择语义仍只认目录。 */

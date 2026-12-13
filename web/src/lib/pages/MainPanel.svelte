@@ -43,18 +43,42 @@
   /** 芯片显示的工作区：会话自己的优先（空会话也代表实际落点），否则新会话默认落点。 */
   const workspacePath = $derived(currentRow?.workspacePath ?? workspaces.current);
 
-  /** 路径末段；工区未登记或少见路径时当显示名。 */
+  /** 路径末段；工区未登记或少见路径时当显示名（Windows 的反斜杠同样切）。 */
   function leafName(path: string): string {
-    return path.split("/").filter((part) => part !== "").at(-1) ?? path;
+    return path.split(/[\\/]+/).filter((part) => part !== "").at(-1) ?? path;
   }
 
-  /** 芯片文案：「默认工作区」或登记表里的工区名。 */
+  /** 一个工作区都还没登记：芯片变成「新建工作区」的入口。 */
+  const noWorkspace = $derived(workspaces.items.length === 0);
+
+  /** 芯片文案：没登记工区时是入口文案，否则是登记名或路径末段。 */
   const workspaceLabel = $derived(
-    workspacePath === ""
-      ? "默认工作区"
+    noWorkspace
+      ? "新建工作区"
       : (workspaces.items.find((item) => item.path === workspacePath)?.name ??
         leafName(workspacePath)),
   );
+
+  /** 点芯片：没登记工区就直接开目录选择器，否则展开工区下拉。 */
+  function onWorkspaceChip(): void {
+    if (noWorkspace) {
+      pickerOpen = true;
+      return;
+    }
+    workspaceOpen = !workspaceOpen;
+  }
+
+  /**
+   * 发送前确认落点：没有工作区就先让用户建一个，不拿服务端进程目录当 cwd。
+   * @param text 待发送的草稿。
+   */
+  function sendWithWorkspace(text: string): void {
+    if (workspacePath === "") {
+      pickerOpen = true;
+      return;
+    }
+    conversation.send(text);
+  }
 
   /**
    * 选一个工作区：切默认落点；空会话另建一个到该工区（`create` 会丢掉旧 pending）。
@@ -190,8 +214,8 @@
               type="button"
               class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
               aria-haspopup="listbox"
-              aria-expanded={workspaceOpen}
-              onclick={() => (workspaceOpen = !workspaceOpen)}
+              aria-expanded={noWorkspace ? pickerOpen : workspaceOpen}
+              onclick={onWorkspaceChip}
             >
               <Icon glyph="folder-open-outline" size={16} />
               <span class="max-w-[220px] truncate">{workspaceLabel}</span>
@@ -220,7 +244,7 @@
         </div>
 
         <ComposerCard
-          onSend={(text) => conversation.send(text)}
+          onSend={sendWithWorkspace}
           onStop={() => conversation.stop()}
           busy={conversation.streaming}
         />
@@ -234,7 +258,7 @@
         <div class="composer-dock-inner">
           <div class="mx-auto w-full" style="max-width: clamp(712px, calc(64% + 32px), 912px)">
             <ComposerCard
-              onSend={(text) => conversation.send(text)}
+              onSend={sendWithWorkspace}
               onStop={() => conversation.stop()}
               busy={conversation.streaming}
             />

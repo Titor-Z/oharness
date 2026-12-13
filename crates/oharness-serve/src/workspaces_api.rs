@@ -13,34 +13,54 @@ use serde_json::json;
 use oharness_core::config::Config;
 use oharness_core::config::WorkspaceEntry;
 
+use crate::paths::backup_root;
+use crate::paths::default_root;
+use crate::paths::drive_label;
+use crate::paths::drives;
+use crate::paths::normalize_input;
+use crate::paths::shown;
+
 /// 用户主目录。
 ///
-/// 用进程环境里的 `HOME`，不是 `~/.oharness`：目录浏览器要看到用户真正的家目录。
-/// 取不到时回落到 `~/.oharness` 的上一级。
+/// 顺序是 `HOME`、`USERPROFILE`、`HOMEDRIVE` + `HOMEPATH`，见 `config::home_directory`。
+/// 取不到时回落到进程当前目录，不再用 `~/.oharness` 的上一级（Windows 上那会得到一个空路径）。
 fn os_home() -> PathBuf {
-    match std::env::var_os("HOME") {
-        Some(value) => PathBuf::from(value),
-        None => oharness_core::config::home()
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("/")),
+    oharness_core::config::home_directory()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// 把 `~` 展开成用户主目录；`~/x` 与 Windows 的 `~\x` 同样认。
+fn expand(path: &str) -> PathBuf {
+    match path {
+        "~" => os_home(),
+        _ => match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+            Some(rest) => os_home().join(rest),
+            None => PathBuf::from(path),
+        },
     }
 }
 
-/// 把 `~` 展开成用户主目录。
-fn expand(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => os_home().join(rest),
-        None if path == "~" => os_home(),
-        None => PathBuf::from(path),
-    }
+/// 目录浏览左栏的快捷位；不存在的目录不返回（Windows 上文稿/下载有时被重定向）。
+fn places(home: &Path) -> Value {
+    let rows: Vec<Value> = [
+        ("主目录", home.to_path_buf()),
+        ("桌面", home.join("Desktop")),
+        ("文稿", home.join("Documents")),
+        ("下载", home.join("Downloads")),
+    ]
+    .into_iter()
+    .filter(|(_, path)| path.is_dir())
+    .map(|(name, path)| json!({ "name": name, "path": shown(&path) }))
+    .collect();
+    Value::Array(rows)
 }
 
 /// 登记表的规范形态：绝对路径、保留传入顺序、名称去掉首尾空白。
 fn normalized(entries: Vec<WorkspaceEntry>) -> Vec<WorkspaceEntry> {
     let mut list: Vec<WorkspaceEntry> = Vec::new();
     for entry in entries {
-        let path = expand(entry.path.trim()).display().to_string();
+        let path = shown(&expand(entry.path.trim()));
         let name = entry
             .name
             .as_deref()
@@ -63,16 +83,44 @@ fn dir_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// 把旧版本写进登记表的 verbatim 路径换成规范形态；有改动时返回 true。
+fn normalize_stored(entries: &mut [WorkspaceEntry]) -> bool {
+    let mut changed = false;
+    for entry in entries.iter_mut() {
+        let path = shown(Path::new(&entry.path));
+        if path != entry.path {
+            entry.path = path;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// 读出目录的规范路径；不存在或不是目录时给中文错误（路径已去 verbatim）。
+fn resolve_dir(path: &Path) -> Result<PathBuf, String> {
+    let canonical = fs::canonicalize(path)
+        .map_err(|error| format!("目录不存在（{}）：{error}", shown(path)))?;
+    match canonical.is_dir() {
+        true => Ok(canonical),
+        false => Err(format!("不是目录：{}", shown(&canonical))),
+    }
+}
+
 /// 已登记的工作区列表，附带显示名、目录是否还在、会话数（由前端从会话列表算）。
+///
+/// 旧版本可能把 `\\?\C:\x` 这种 verbatim 形态写进了登记表，读到就回写成规范形态。
 pub fn list() -> Result<Value, String> {
-    let config = Config::load()?;
+    let mut config = Config::load()?;
+    if normalize_stored(&mut config.workspaces) {
+        config.save()?;
+    }
     let items: Vec<Value> = config
         .workspaces
         .iter()
         .map(|entry| {
             let path = PathBuf::from(&entry.path);
             json!({
-                "path": entry.path,
+                "path": shown(&path),
                 "name": entry.name.clone().unwrap_or_else(|| dir_name(&entry.path)),
                 "exists": path.is_dir(),
             })
@@ -89,7 +137,7 @@ pub fn add(body: &[u8]) -> Result<Value, String> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| "缺少工作区路径".to_string())?;
-    let path = expand(raw.trim());
+    let path = expand(&normalize_input(raw));
     if !path.is_absolute() {
         return Err(format!("工作区路径必须是绝对路径：{}", path.display()));
     }
@@ -106,7 +154,7 @@ pub fn add(body: &[u8]) -> Result<Value, String> {
             .workspaces
             .into_iter()
             .chain(std::iter::once(WorkspaceEntry {
-                path: path.display().to_string(),
+                path: shown(&path),
                 name,
             }))
             .collect(),
@@ -123,7 +171,7 @@ pub fn rename(body: &[u8]) -> Result<Value, String> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| "缺少工作区路径".to_string())?;
-    let target = expand(raw.trim()).display().to_string();
+    let target = shown(&expand(&normalize_input(raw)));
     let name = request
         .get("name")
         .and_then(Value::as_str)
@@ -153,7 +201,7 @@ pub fn reorder(body: &[u8]) -> Result<Value, String> {
         .ok_or_else(|| "缺少字段 paths".to_string())?
         .iter()
         .filter_map(Value::as_str)
-        .map(|item| expand(item.trim()).display().to_string())
+        .map(|item| shown(&expand(&normalize_input(item))))
         .collect();
     let mut config = Config::load()?;
     let mut ordered: Vec<WorkspaceEntry> = Vec::new();
@@ -170,7 +218,7 @@ pub fn reorder(body: &[u8]) -> Result<Value, String> {
 
 /// 移除登记；会话与磁盘目录都保留。
 pub fn remove(path: &str) -> Result<Value, String> {
-    let target = expand(path.trim()).display().to_string();
+    let target = shown(&expand(&normalize_input(path)));
     let mut config = Config::load()?;
     let before = config.workspaces.len();
     config.workspaces.retain(|item| item.path != target);
@@ -190,16 +238,30 @@ const MAX_ENTRIES: usize = 2000;
 /// 默认跳过点开头的隐藏项与符号链接，`hidden=1` 才显示。
 pub fn browse(path: Option<&str>, show_hidden: bool) -> Result<Value, String> {
     let home = os_home();
+    let drive_rows: Vec<Value> = drives()
+        .iter()
+        .map(|item| {
+            json!({
+                "name": drive_label(item.letter, item.kind),
+                "path": item.path,
+                "kind": item.kind.as_str(),
+            })
+        })
+        .collect();
     let requested = path.map(str::trim).filter(|value| !value.is_empty());
     let current = match requested {
-        Some(value) => expand(value),
-        None => home.clone(),
+        Some(value) => expand(&normalize_input(value)),
+        None => default_root(),
     };
-    let canonical = fs::canonicalize(&current)
-        .map_err(|error| format!("目录不存在（{}）：{error}", current.display()))?;
-    if !canonical.is_dir() {
-        return Err(format!("不是目录：{}", canonical.display()));
-    }
+    // 缺省层读不通时退到第一个盘符根（Windows）/ `/`，至少左栏与列表不是空的；
+    // 显式路径失败仍然报错，地址栏手输要靠它给反馈。
+    let canonical = match resolve_dir(&current) {
+        Ok(found) => found,
+        Err(error) => match requested {
+            Some(_) => return Err(error),
+            None => resolve_dir(&backup_root())?,
+        },
+    };
     let mut dirs: Vec<Value> = Vec::new();
     let mut files: Vec<Value> = Vec::new();
     let mut truncated = false;
@@ -221,21 +283,23 @@ pub fn browse(path: Option<&str>, show_hidden: bool) -> Result<Value, String> {
         if file_type.is_symlink() {
             continue;
         }
-        let shown = path.display().to_string();
+        let child = shown(&path);
         if file_type.is_dir() {
-            dirs.push(json!({ "name": name, "path": shown }));
+            dirs.push(json!({ "name": name, "path": child }));
             continue;
         }
         if !file_type.is_file() {
             continue;
         }
         let size = entry.metadata().ok().map(|meta| meta.len());
-        files.push(json!({ "name": name, "path": shown, "size": size }));
+        files.push(json!({ "name": name, "path": child, "size": size }));
     }
     Ok(json!({
-        "path": canonical.display().to_string(),
-        "parent": canonical.parent().map(|item| item.display().to_string()),
-        "home": home.display().to_string(),
+        "path": shown(&canonical),
+        "parent": canonical.parent().map(|item| shown(&item)),
+        "home": shown(&home),
+        "places": places(&home),
+        "drives": drive_rows,
         "dirs": dirs,
         "files": files,
         "truncated": truncated,
@@ -266,7 +330,7 @@ pub fn reveal(body: &[u8]) -> Result<Value, String> {
     if !status.success() {
         return Err(format!("系统资源管理器返回失败：{status}"));
     }
-    Ok(json!({ "opened": canonical.display().to_string() }))
+    Ok(json!({ "opened": shown(&canonical) }))
 }
 
 /// 平台对应的「打开目录」命令。
@@ -296,18 +360,19 @@ pub fn mkdir(body: &[u8]) -> Result<Value, String> {
     if name.contains('/') || name == "." || name == ".." {
         return Err(format!("目录名不合法：{name}"));
     }
-    let parent = expand(raw.trim());
+    let parent = expand(&normalize_input(raw));
     if !parent.is_dir() {
         return Err(format!("父目录不存在：{}", parent.display()));
     }
     let target = parent.join(name);
     fs::create_dir(&target).map_err(|error| format!("新建目录失败：{error}"))?;
-    Ok(json!({ "path": target.display().to_string() }))
+    Ok(json!({ "path": shown(&target) }))
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
     use super::browse;
     use super::dir_name;
@@ -374,6 +439,17 @@ mod tests {
         assert_eq!(plain["files"].as_array().map(Vec::len), Some(1));
         assert_eq!(hidden["files"].as_array().map(Vec::len), Some(2));
         assert_eq!(hidden["truncated"], false);
+        // 快捷位总是带「主目录」，且每一项都指向真实存在的目录。
+        let places = plain["places"].as_array().expect("places");
+        assert_eq!(
+            places.first().map(|item| item["name"].as_str()),
+            Some(Some("主目录"))
+        );
+        assert!(
+            places
+                .iter()
+                .all(|item| Path::new(item["path"].as_str().expect("path")).is_dir())
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

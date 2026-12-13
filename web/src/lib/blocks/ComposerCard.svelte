@@ -121,7 +121,7 @@
   let paletteQuery = $state("");
   /** 被 Esc 关掉的触发片段；同片段重新出现时不自动弹回。 */
   let paletteDismissed = $state<TriggerHit | null>(null);
-  /** 卡片根元素；用于判定点击是否落在菜单外。 */
+  /** 卡片根元素；用于判定点击是否落在卡片与外层弹窗内。 */
   let cardRoot: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -615,17 +615,93 @@
   }
 </script>
 
-<div
-  class="glass-surface relative flex w-full flex-col gap-3 rounded-[28px] pt-2"
-  bind:this={cardRoot}
->
-  <DraftEditor
-    bind:this={editor}
-    {placeholder}
-    onDraft={(text) => (draft = text)}
-    onCaret={onEditorCaret}
-    onKey={onKeyDown}
-  />
+<div class="composer-shell relative flex w-full flex-col" bind:this={cardRoot}>
+  <!--
+    卡片本体只装输入面与按钮行。玻璃不能套玻璃：Chromium 里带 `backdrop-filter` 的元素
+    是后代的 backdrop root，嵌在里面的浮层只能采样本层（那层 12% 的底色），磨砂就没了。
+    因此三个小弹窗与 `/` `@` 菜单放在卡片外、与本壳同层，几何仍由本壳定位。
+  -->
+  <div class="glass-surface flex w-full flex-col gap-3 rounded-[28px] pt-2">
+    <DraftEditor
+      bind:this={editor}
+      {placeholder}
+      onDraft={(text) => (draft = text)}
+      onCaret={onEditorCaret}
+      onKey={onKeyDown}
+    />
+
+    {#if notice !== null}
+      <p class="px-3.5 text-[12px]/[18px] text-caption" role="status">{notice}</p>
+    {/if}
+
+    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3 px-2 pt-1 pb-2">
+      <div class="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          class="grid size-8 place-items-center rounded-full border-0 bg-selector text-ink transition-opacity duration-100 hover:opacity-90"
+          aria-label="添加文件或调用指令"
+          onclick={openPalette}
+        >
+          <Icon glyph="plus-outline" weight="medium" size={14} />
+        </button>
+        <button
+          type="button"
+          class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
+          aria-haspopup="listbox"
+          aria-expanded={composerMode === "permission"}
+          onclick={() => openPanel("permission")}
+        >
+          <Icon glyph="shield-outline" size={14} />
+          {policyLabel}
+          <Icon glyph="chevron-down-outline" size={12} />
+        </button>
+      </div>
+
+      <div class="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
+          aria-haspopup="listbox"
+          aria-expanded={composerMode === "model"}
+          onclick={() => openPanel("model")}
+        >
+          <span class="truncate">{modelName}</span>
+          {#if effortName !== null}
+            <span class="text-[11px] text-caption">{effortName}</span>
+          {/if}
+          <Icon glyph="chevron-down-outline" size={12} />
+        </button>
+        {#if busy}
+          <span class="flex h-7 items-center text-[12px]/[18px] text-caption">
+            <TextShimmer active>正在运行</TextShimmer>
+          </span>
+          <button
+            type="button"
+            class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-opacity duration-100 hover:opacity-90"
+            aria-label="中断当前轮"
+            onclick={() => onStop?.()}
+          >
+            <Icon glyph="stop-fill" size={14} />
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-colors duration-100 disabled:cursor-default disabled:opacity-40"
+            aria-label="发送"
+            disabled={empty}
+            onclick={send}
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <path
+                d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
 
   {#if composerMode !== "input"}
     <div class="popover glass-surface" class:popover-right={composerMode !== "permission"}>
@@ -655,79 +731,8 @@
       onHover={(index) => (paletteActive = index)}
     />
   {/if}
-
-  {#if notice !== null}
-    <p class="px-3.5 text-[12px]/[18px] text-caption" role="status">{notice}</p>
-  {/if}
-
-  <div class="flex min-w-0 flex-wrap items-center justify-between gap-3 px-2 pt-1 pb-2">
-    <div class="flex min-w-0 items-center gap-1">
-      <button
-        type="button"
-        class="grid size-8 place-items-center rounded-full border-0 bg-selector text-ink transition-opacity duration-100 hover:opacity-90"
-        aria-label="添加文件或调用指令"
-        onclick={openPalette}
-      >
-        <Icon glyph="plus-outline" weight="medium" size={14} />
-      </button>
-      <button
-        type="button"
-        class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
-        aria-haspopup="listbox"
-        aria-expanded={composerMode === "permission"}
-        onclick={() => openPanel("permission")}
-      >
-        <Icon glyph="shield-outline" size={14} />
-        {policyLabel}
-        <Icon glyph="chevron-down-outline" size={12} />
-      </button>
-    </div>
-
-    <div class="flex min-w-0 items-center gap-2">
-      <button
-        type="button"
-        class="flex h-7 max-w-[220px] items-center gap-1 rounded-sm pl-2 pr-1 text-[13px]/[20px] font-medium text-ink-secondary transition-colors duration-100 hover:bg-hover disabled:cursor-default disabled:opacity-40"
-        aria-haspopup="listbox"
-        aria-expanded={composerMode === "model"}
-        onclick={() => openPanel("model")}
-      >
-        <span class="truncate">{modelName}</span>
-        {#if effortName !== null}
-          <span class="text-[11px] text-caption">{effortName}</span>
-        {/if}
-        <Icon glyph="chevron-down-outline" size={12} />
-      </button>
-      {#if busy}
-        <span class="flex h-7 items-center text-[12px]/[18px] text-caption">
-          <TextShimmer active>正在运行</TextShimmer>
-        </span>
-        <button
-          type="button"
-          class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-opacity duration-100 hover:opacity-90"
-          aria-label="中断当前轮"
-          onclick={() => onStop?.()}
-        >
-          <Icon glyph="stop-fill" size={14} />
-        </button>
-      {:else}
-        <button
-          type="button"
-          class="grid size-8 place-items-center rounded-full border-0 bg-send-fill text-on-color transition-colors duration-100 disabled:cursor-default disabled:opacity-40"
-          aria-label="发送"
-          disabled={empty}
-          onclick={send}
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path
-              d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z"
-              fill="currentColor"
-            />
-          </svg>
-        </button>
-      {/if}
-    </div>
-  </div>
 </div>
+
 
 <style>
   /* 权限 / 模型 / 思考档的小弹窗：贴在按钮行上方，左侧 chip 靠左、右侧 chip 靠右。 */

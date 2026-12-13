@@ -337,10 +337,8 @@ pub struct McpTool {
     name: String,
     /// 服务器上的原始工具名。
     tool: String,
-    /// 用户根目录。
+    /// 用户根目录（程序保留目录，`mcp.json` 只从这里读）。
     home: PathBuf,
-    /// 工作目录，用于解析项目级 `mcp.json`。
-    cwd: PathBuf,
 }
 
 impl Tool for McpTool {
@@ -349,7 +347,7 @@ impl Tool for McpTool {
     }
 
     fn execute(&self, input: &Value, _cwd: &Path) -> ToolOutcome {
-        let config = crate::capabilities::mcp::load(&self.home, Some(&self.cwd));
+        let config = crate::capabilities::mcp::load(&self.home);
         let entry = match config.servers.iter().find(|item| item.name == self.server) {
             Some(value) => value,
             None => {
@@ -374,11 +372,11 @@ impl Tool for SkillTool {
         "skill"
     }
 
-    fn execute(&self, input: &Value, cwd: &Path) -> ToolOutcome {
+    fn execute(&self, input: &Value, _cwd: &Path) -> ToolOutcome {
         let Some(name) = input.get("name").and_then(Value::as_str) else {
             return ToolOutcome::error("缺少 name 参数".to_string());
         };
-        match crate::capabilities::skills::body(&self.home, Some(cwd), name) {
+        match crate::capabilities::skills::body(&self.home, name) {
             Ok(text) => ToolOutcome::ok(text),
             Err(error) => ToolOutcome::error(error),
         }
@@ -427,7 +425,6 @@ impl ToolRegistry {
                 name: entry.name.clone(),
                 tool: entry.tool.clone(),
                 home: home.to_path_buf(),
-                cwd: std::env::current_dir().unwrap_or_default(),
             }));
         }
         Self { tools, policy }

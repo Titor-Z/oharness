@@ -13,15 +13,62 @@ use serde::Serialize;
 
 use crate::model::ProviderPatch;
 
+/// 当前用户的主目录。
+///
+/// 顺序按平台定：
+/// * Windows：`USERPROFILE` → `HOMEDRIVE` + `HOMEPATH` → `HOME`。Windows 原生没有 `HOME`，
+///   而从 Git Bash / MSYS 起的进程会把它设成 `/c/Users/x` 这种 POSIX 形态，`std::fs` 解不了，
+///   所以 `HOME` 排在最后。
+/// * 其它：`HOME` → `USERPROFILE`。
+///
+/// 每个候选都要求是绝对路径且真实存在，全不合格时返回 `None`，由调用方决定回落。
+pub fn home_directory() -> Option<PathBuf> {
+    let mut candidates: Vec<Option<PathBuf>> = Vec::new();
+    let env_path = |name: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    match cfg!(windows) {
+        true => {
+            candidates.push(env_path("USERPROFILE"));
+            let drive = std::env::var_os("HOMEDRIVE").filter(|value| !value.is_empty());
+            let rest = std::env::var_os("HOMEPATH").filter(|value| !value.is_empty());
+            candidates.push(match (drive, rest) {
+                (Some(drive), Some(rest)) => {
+                    let mut path = PathBuf::from(drive);
+                    path.push(rest);
+                    Some(path)
+                }
+                _ => None,
+            });
+            candidates.push(env_path("HOME"));
+        }
+        false => {
+            candidates.push(env_path("HOME"));
+            candidates.push(env_path("USERPROFILE"));
+        }
+    }
+    pick_home(candidates)
+}
+
+/// 取第一个「绝对路径且存在」的候选。
+pub fn pick_home(candidates: Vec<Option<PathBuf>>) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_absolute() && path.is_dir())
+}
+
 /// 配置根目录：`OHARNESS_HOME` 优先，否则 `~/.oharness`。
 pub fn home() -> PathBuf {
     if let Some(value) = std::env::var_os("OHARNESS_HOME") {
         return PathBuf::from(value);
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".oharness")
+    // 拿不到主目录时落在进程目录，不用相对路径：相对路径会把配置写进未知的 CWD。
+    let base = home_directory()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    base.join(".oharness")
 }
 
 /// 配置文件路径。

@@ -31,9 +31,7 @@ fn prepare() -> Result<Config, String> {
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let root = config.paths.sessions_dir();
-    sessions::prepare(&root, &cwd)
-        .and_then(|_| sessions::migrate_legacy(&root, &cwd).map(|_| ()))
-        .map_err(|error| format!("会话目录准备失败：{error}"))?;
+    sessions::prepare(&root, &cwd).map_err(|error| format!("会话目录准备失败：{error}"))?;
 
     // 内置能力物化到用户目录：首次创建，之后按摘要判断能不能覆盖。
     match oharness_core::capabilities::builtin::materialize(&oharness_core::config::home()) {
@@ -51,9 +49,12 @@ fn prepare() -> Result<Config, String> {
     Ok(config)
 }
 
-/// 绑一个本地端口。
+/// 绑一个端口。
+///
+/// 监听 `0.0.0.0`：同一局域网内的其它机器（如 Windows）也要能连上这个桥，
+/// 否则前端构建/开发调试只能在本机做。
 fn bind(port: u16) -> Result<TcpListener, String> {
-    let address = format!("127.0.0.1:{port}");
+    let address = format!("0.0.0.0:{port}");
     TcpListener::bind(&address).map_err(|error| {
         format!("端口 {address} 绑定失败：{error}\n如果该端口已被占用，请修改 ~/.oharness/config.json 的 server.port")
     })
@@ -80,7 +81,7 @@ pub fn run(port_override: Option<u16>) -> Result<(), String> {
     let config = prepare()?;
     let port = port_override.unwrap_or(config.server.port);
     let listener = bind(port)?;
-    println!("oharness-serve 已启动：http://127.0.0.1:{port}");
+    println!("oharness-serve 已启动：http://0.0.0.0:{port}（本机可访问 http://127.0.0.1:{port}）");
     accept_forever(listener);
     Ok(())
 }

@@ -30,23 +30,3 @@ pub fn skills_state(home: &Path) -> PathBuf {
 pub fn seed_record(home: &Path) -> PathBuf {
     home.join(".seed.json")
 }
-
-/// 项目级根目录：`<工作目录>/.oharness`。
-pub fn project_root(cwd: &Path) -> PathBuf {
-    cwd.join(".oharness")
-}
-
-/// 项目级技能目录。
-pub fn project_skills(cwd: &Path) -> PathBuf {
-    project_root(cwd).join("skills")
-}
-
-/// 项目级预设目录。
-pub fn project_presets(cwd: &Path) -> PathBuf {
-    project_root(cwd).join("presets")
-}
-
-/// 项目级 MCP 配置文件。
-pub fn project_mcp_file(cwd: &Path) -> PathBuf {
-    project_root(cwd).join("mcp.json")
-}

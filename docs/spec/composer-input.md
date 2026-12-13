@@ -32,13 +32,17 @@ contenteditable 的格式语义。
 3. **两个真相**：DOM 是编辑态真相；发送态由 `readDocument()` 单向序列化得出，
    `{ text, chips[] }`。`text` 供 `parseCommand` 与发送，`chips` 供气泡渲染与测试。
 4. **光标换算**：`caretOffset(root)` / `setCaretOffset(root, n)` 按「文本 + chip 视其序列化
-   长度」计算偏移；`/` 与 `@` 的触发检测继续用 `detectTrigger`，入参是这对值。
+   长度 + `<br>` 视作 1」计算偏移；`/` 与 `@` 的触发检测继续用 `detectTrigger`，入参是这对值。
 5. **chip 语义**：`<span data-chip data-text="@path" contenteditable="false">`。
    不可编辑 → 天然整体选中、`Backspace` 整删、方向键一步跨过。
-6. **换行**：`white-space: pre-wrap` + 文本里的 `\n`。Enter 发送、Shift+Enter 插 `\n`。
+6. **换行**：模型里仍然只用 `\n`，但渲染成 `<br>`——文本里的 `\n` 在块尾不产生新行，
+   光标会没有地方停。Enter 发送、Shift+Enter 插 `\n`；末尾是换行时补一个哨兵 `<br data-eol>`
+   让空末行有行盒，`readNodes` 与 `dirtyStructure` 跳过它。
 7. **撤销**：自建快照栈（序列化 doc + 光标，深 50）。原生 undo 对手工 DOM 增删不可靠。
 8. **尺寸**：沿用 dsh `InputBar.module.css` 的 `.input`（`padding: 4px 8px 0 14px`、
    `min-height` hero 52）、`.scroll`（`max-height` 14 行、唯一滚动盒）与 `.grow`。
+9. **占位符**：`contenteditable` 没有 `placeholder` 属性，用 `[data-empty="true"]::before` 挂文案，
+   必须 `position: absolute` 并补齐与正文相同的内边距。留在行内流里的话光标会被它推到后面。
 
 ## 三、chip 类型与入场
 

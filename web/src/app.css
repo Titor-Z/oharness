@@ -30,6 +30,8 @@
   --glass-sheen: rgba(255, 255, 255, 0.9);
   --glass-sheen-low: rgba(255, 255, 255, 0.3);
   --glass-blur: blur(16px) saturate(150%) brightness(1.04);
+  /* 不支援模糊时的兜底底色：近实心，保证弹窗上的字仍然读得清。 */
+  --color-glass-surface-fallback: rgba(255, 255, 255, 0.92);
   /* 弹窗玻璃：遮罩比 dsh 的 0.24 更淡，靠模糊压住背景；面板分「垫底 / 叠层」两级。 */
   --modal-mask: rgba(12, 14, 18, 0.16);
   --modal-mask-blur: blur(10px) saturate(125%);
@@ -58,6 +60,7 @@ body[data-ds-dark-theme] {
   --glass-sheen: rgba(255, 255, 255, 0.22);
   --glass-sheen-low: rgba(255, 255, 255, 0.06);
   --glass-blur: blur(16px) saturate(140%);
+  --color-glass-surface-fallback: rgba(28, 29, 34, 0.92);
   --modal-mask: rgba(0, 0, 0, 0.34);
   --modal-mask-blur: blur(10px) saturate(120%);
   --modal-surface: rgba(28, 29, 34, 0.66);
@@ -95,6 +98,18 @@ body[data-ds-dark-theme] {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: inset 0 0.5px 0 var(--glass-sheen);
+}
+
+/*
+ * 引擎不支持 `backdrop-filter` 时（老内核、或宿主关掉了 GPU 合成），
+ * 12% 的白底就是一块纯透明板，背后的字会和弹窗字叠在一起。这时换成近实心底。
+ * `-webkit-` 必须写在标准属性前面：压缩会把「先标准后前缀」判成覆盖并删掉标准属性。
+ */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-surface,
+  .glass-bar {
+    background-color: var(--color-glass-surface-fallback);
+  }
 }
 
 /*

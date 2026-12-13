@@ -23,8 +23,6 @@ pub enum Source {
     Builtin,
     /// 用户级 `~/.oharness/skills`。
     User,
-    /// 项目级 `<cwd>/.oharness/skills`。
-    Project,
 }
 
 impl Source {
@@ -33,7 +31,6 @@ impl Source {
         match self {
             Source::Builtin => "内置",
             Source::User => "用户",
-            Source::Project => "项目",
         }
     }
 }
@@ -86,16 +83,11 @@ struct Cache {
 /// 进程内缓存；`None` 表示还没扫过或已过期。
 static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
 
-/// 扫描技能：项目级优先于用户级，同名取前者。
-/// @param home 用户根目录。
-/// @param cwd 工作目录；`None` 表示只有用户级。
+/// 扫描技能：只看用户级 `~/.oharness/skills`（现阶段不做项目级能力）。
+/// @param home 用户根目录（程序保留目录）。
 /// @returns 技能列表与诊断。
-pub fn scan(home: &Path, cwd: Option<&Path>) -> Scan {
-    let mut roots: Vec<(PathBuf, Source)> = Vec::new();
-    if let Some(directory) = cwd {
-        roots.push((paths::project_skills(directory), Source::Project));
-    }
-    roots.push((paths::skills(home), Source::User));
+pub fn scan(home: &Path) -> Scan {
+    let roots: Vec<(PathBuf, Source)> = vec![(paths::skills(home), Source::User)];
     let key: Vec<PathBuf> = roots.iter().map(|(path, _)| path.clone()).collect();
     if let Some(cached) = cached(&key) {
         return Scan {
@@ -349,19 +341,16 @@ pub fn set_disabled(home: &Path, names: &[String]) -> Result<(), String> {
 }
 
 /// 按名字取一个技能（含已停用的，便于查看）。
-pub fn find(home: &Path, cwd: Option<&Path>, name: &str) -> Option<SkillEntry> {
-    scan(home, cwd)
-        .skills
-        .into_iter()
-        .find(|item| item.name == name)
+pub fn find(home: &Path, name: &str) -> Option<SkillEntry> {
+    scan(home).skills.into_iter().find(|item| item.name == name)
 }
 
 /// 读技能正文（去掉 frontmatter）。
 /// @param home 用户根目录。
 /// @param cwd 工作目录。
 /// @param name 技能名。
-pub fn body(home: &Path, cwd: Option<&Path>, name: &str) -> Result<String, String> {
-    let entry = find(home, cwd, name).ok_or_else(|| format!("技能不存在：{name}"))?;
+pub fn body(home: &Path, name: &str) -> Result<String, String> {
+    let entry = find(home, name).ok_or_else(|| format!("技能不存在：{name}"))?;
     let text = std::fs::read_to_string(&entry.path)
         .map_err(|error| format!("读失败（{}）：{error}", entry.path))?;
     let (_, body) = split_frontmatter(&text);

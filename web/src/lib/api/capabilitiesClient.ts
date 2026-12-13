@@ -4,7 +4,7 @@ import { request } from "@/lib/api/bridge";
  * 能力层客户端：技能、MCP 与预设。
  *
  * 契约以仓库内 Rust 侧为准：`crates/oharness-serve/src/capabilities_api.rs`。
- * 能力全部是文件（`~/.oharness/skills`、`mcp.json`、`presets/`），接口只做清单与开关。
+ * 能力全部是文件（`~/.oharness/skills`、`mcp.json`、`presets/`，只做全局级），接口只做清单与开关。
  */
 
 /** 来源：内置 / 用户 / 项目。 */

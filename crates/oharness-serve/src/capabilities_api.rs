@@ -15,16 +15,10 @@ use oharness_core::capabilities::presets;
 use oharness_core::capabilities::skills;
 use oharness_core::config;
 
-/// 当前工作目录；取不到时退回 `.`。
-fn cwd() -> PathBuf {
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
-
 /// 一次取回三组清单。
 pub fn list() -> Result<Value, String> {
     let home = config::home();
-    let directory = cwd();
-    let skill_scan = skills::scan(&home, Some(&directory));
+    let skill_scan = skills::scan(&home);
     let skill_rows: Vec<Value> = skill_scan
         .skills
         .iter()
@@ -42,7 +36,7 @@ pub fn list() -> Result<Value, String> {
             })
         })
         .collect();
-    let preset_table = presets::load(&home, Some(&directory));
+    let preset_table = presets::load(&home);
     let preset_rows: Vec<Value> = preset_table
         .presets
         .iter()
@@ -60,7 +54,7 @@ pub fn list() -> Result<Value, String> {
             value
         })
         .collect();
-    let mcp_config = mcp::load(&home, Some(&directory));
+    let mcp_config = mcp::load(&home);
     Ok(json!({
         "skills": skill_rows,
         "presets": preset_rows,
@@ -81,9 +75,8 @@ pub fn list() -> Result<Value, String> {
 /// 技能正文（只读查看）。
 pub fn skill_body(name: &str) -> Result<Value, String> {
     let home = config::home();
-    let directory = cwd();
-    let body = skills::body(&home, Some(&directory), name)?;
-    let entry = skills::find(&home, Some(&directory), name);
+    let body = skills::body(&home, name)?;
+    let entry = skills::find(&home, name);
     Ok(json!({
         "name": name,
         "body": body,
@@ -118,7 +111,7 @@ pub fn probe(body: &[u8]) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "缺少 name".to_string())?;
     let home = config::home();
-    let config = mcp::load(&home, Some(&cwd()));
+    let config = mcp::load(&home);
     let entry = config
         .servers
         .iter()

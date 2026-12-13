@@ -140,9 +140,6 @@ pub fn global() -> Result<&'static Sessions, String> {
     let root = config.paths.sessions_dir();
     let cwd = std::env::current_dir().map_err(|error| format!("取当前目录失败：{error}"))?;
     sessions::prepare(&root, &cwd)?;
-    if let Err(error) = sessions::migrate_legacy(&root, &cwd) {
-        eprintln!("旧会话迁移失败：{error}");
-    }
     let index = match Index::open(&root) {
         Ok(index) => {
             if let Err(error) = index.reconcile(&root) {
@@ -754,11 +751,11 @@ impl Sessions {
     /// 解析新建会话要用的预设；未指定时用 `standard`。
     ///
     /// 未知或不可用的预设直接报错，不静默退回——静默会让界面显示与实际不符。
-    fn preset_setup(&self, id: Option<&str>, cwd: &Path) -> Result<PresetSetup, String> {
+    fn preset_setup(&self, id: Option<&str>, _cwd: &Path) -> Result<PresetSetup, String> {
         let home = oharness_core::config::home();
         // 首次运行（或测试环境的临时根目录）没有预设文件时先物化种子。
         oharness_core::capabilities::builtin::materialize(&home)?;
-        let table = presets::load(&home, Some(cwd));
+        let table = presets::load(&home);
         let wanted = match id {
             Some(value) if !value.trim().is_empty() => value.trim().to_string(),
             _ => "standard".to_string(),
@@ -769,8 +766,7 @@ impl Sessions {
         if let Some(error) = &entry.error {
             return Err(format!("预设不可用（{wanted}）：{error}"));
         }
-        let directory = cwd.to_path_buf();
-        let mcp_config = oharness_core::capabilities::mcp::load(&home, Some(&directory));
+        let mcp_config = oharness_core::capabilities::mcp::load(&home);
         let mut tools: Vec<String> = Vec::new();
         let mut mcp_tools: Vec<oharness_core::capabilities::mcp::ToolSchema> = Vec::new();
         for name in &entry.tools {
@@ -870,7 +866,7 @@ fn default_binding(config: &Config) -> Result<Binding, String> {
 /// 只认整段草稿的第一个 token；未命中或已停用时原样返回，不会把普通文本当技能。
 /// @param cwd 工作目录（项目级技能从这里找）。
 /// @param text 用户输入的整段文本。
-fn expand_skill(cwd: &Path, text: &str) -> String {
+fn expand_skill(_cwd: &Path, text: &str) -> String {
     let trimmed = text.trim_start();
     let rest = match trimmed.strip_prefix('/') {
         Some(value) => value,
@@ -884,11 +880,11 @@ fn expand_skill(cwd: &Path, text: &str) -> String {
         return text.to_string();
     }
     let home = oharness_core::config::home();
-    let entry = match oharness_core::capabilities::skills::find(&home, Some(cwd), name) {
+    let entry = match oharness_core::capabilities::skills::find(&home, name) {
         Some(value) if !value.disabled => value,
         _ => return text.to_string(),
     };
-    match oharness_core::capabilities::skills::body(&home, Some(cwd), &entry.name) {
+    match oharness_core::capabilities::skills::body(&home, &entry.name) {
         Ok(body) => format!(
             "{text}\n\n<skill name=\"{}\" path=\"{}\">\n{body}\n</skill>",
             entry.name, entry.path

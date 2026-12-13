@@ -3,7 +3,7 @@ import { capabilities, type CapabilityPreset } from "@/lib/api/capabilitiesClien
 /**
  * Agent 预设的名册，来自本地桥（`GET /api/capabilities`）。
  *
- * 预设是文件：`~/.oharness/presets/<id>.toml` 或工作目录下的 `.oharness/presets/`。
+ * 预设是文件：只读全局级 `~/.oharness/presets/<id>.toml`。
  * 内置三条随程序发布并物化到用户目录，因此也能被修改；改过的项带 `userEdited` 标记。
  */
 

@@ -63,17 +63,12 @@ pub struct Config {
     pub diagnostics: Vec<String>,
 }
 
-/// 读用户级与项目级配置，同名条目项目级优先。
-/// @param home 用户根目录。
-/// @param cwd 工作目录；`None` 表示只读用户级。
-pub fn load(home: &Path, cwd: Option<&Path>) -> Config {
+/// 读用户级配置：只看 `~/.oharness/mcp.json`（现阶段不做项目级能力）。
+/// @param home 用户根目录（程序保留目录）。
+pub fn load(home: &Path) -> Config {
     let mut merged: BTreeMap<String, Server> = BTreeMap::new();
     let mut diagnostics: Vec<String> = Vec::new();
-    let mut files: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(directory) = cwd {
-        files.push(paths::project_mcp_file(directory));
-    }
-    files.push(paths::mcp_file(home));
+    let files: Vec<std::path::PathBuf> = vec![paths::mcp_file(home)];
     for file in files {
         let (servers, errors) = read_file(&file);
         diagnostics.extend(errors);
