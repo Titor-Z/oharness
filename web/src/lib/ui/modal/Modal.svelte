@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import { isBottomModal, isTopModal, popModal, pushModal } from "./modalStack.ts";
+  import { portal } from "@/lib/ui/portal.ts";
 
   /**
    * 模态层：满视口遮罩 + 居中面板。
@@ -56,7 +57,7 @@
   });
 </script>
 
-<div class="fixed inset-0 z-[1000] flex items-center justify-center">
+<div class="fixed inset-0 z-[1000] flex items-center justify-center" use:portal>
   <button type="button" class="mask absolute inset-0" aria-label="关闭" onclick={onClose}></button>
 
   <div

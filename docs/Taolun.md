@@ -567,3 +567,13 @@
 - 压缩留痕：`Transcript` 的分块由「按轮切开」改为块序列（`turn` / `compaction`），压缩不算轮序号；新增 `CompactionRow` 展示压缩前后 token 与缓存温度，运行中显示进度；`conversation.compacting` 参与跟底。
 - 压缩单飞：`sessions_api` 新增 `COMPACTING` 与 `CompactingGuard`，重复请求直接回「正在压缩，请稍候」，而不是排队再压一次；守卫在离开作用域时复位。
 - 校验：`cargo test --workspace` 全绿（core 150、serve 22、contract 7、sessions 1）、`cargo fmt --check` 通过、`npx svelte-check` 0/0；CDP 实测构造 `File` 触发 `input[type=file]` 的 `change` 后 `AttachmentRail` 出现 `probe-attach.txt TXT 16 B`。
+
+### 议题四十八：预览层被左栏遮挡与改为 dsh 灯箱形态（TL20261213T171500）
+
+- 现象（用户）：拖入文件后点开预览，预览窗口会被左侧会话列表挡住，不是最高层。
+- 诊断：预览用的是 `ui/modal/Modal.svelte`，它被渲染在输入区内部；输入区上层的 `.composer-shell`、中栏列容器都带 `backdrop-filter` 与 `overflow: hidden`，固定定位的遮罩因此被关进这些祖先的堆叠上下文与裁剪层，`z-index: 1000` 只在那个上下文里比较，左侧栏、顶栏这类兄弟节点就能压上来。dsh 的 `ImageLightbox` 明确用 `createPortal(..., document.body)` 规避同一个坑。
+- 决定（用户）：预览界面改为 dsh 的灯箱效果。
+- 实现一（层级）：新增 `web/src/lib/ui/portal.ts` 的 `portal` action，`Modal.svelte` 与 `FilePreview.svelte` 都挂到 `body`，`z-index` 重新在根上下文里比较；CDP 实测预览根节点的父元素就是 `body`。
+- 实现二（形态）：`FilePreview` 不再用 `Modal`，改成 dsh `ImageLightbox` 的结构与数值：`.backdrop`（`fixed inset-0 z-1000`）、`.stage`（绝对定位铺满 + `padding: 40px` + 居中）、`.mask`（铺满 + 玻璃模糊）、`.image`（`max-width: min(100%, 1600px)`、`max-height: 100%`、`object-fit: contain`、`--dsw-radius-lg`、输入色底、`elevation-prominent`）、`.close`（右上 20/20、36px 圆、0.5px 描边、输入色底、聚焦环）。文本与不支持的类型用同一舞台上的卡片（标题 + 可滚动正文），保持与图片同一套外壳。
+- 实现三（交互）：Esc 走捕获阶段监听并 `stopPropagation`，遮罩 `mousedown` 关闭；打开时记住触发元素并把焦点交给关闭钮，关闭时还回去（拆成三个 `$effect`，避免焦点交接在关闭钮绑定后重跑导致「还给了自己」）。
+- 校验：`npx svelte-check` 0/0；CDP 实测预览根节点 `parentElement === document.body`、`.backdrop` 的 `z-index` 为 1000、遮罩铺满视口且带模糊；Esc 与遮罩按下均能关闭；文本附件为居中卡片、图片为裸图居中；设置弹窗（`SettingsModal`，非 `Modal`）Esc 仍可关闭。
