@@ -58,8 +58,6 @@ export interface SessionMeta {
   model: string;
   /** 当前思考档。 */
   thinkingLevel: string;
-  /** 当前审批策略；空串表示沿用配置默认。 */
-  policy: string;
   /** 会话绑定的预设 id；空串表示老会话（按四个内置工具跑）。 */
   preset: string;
   /** 会话累计用量。 */
@@ -94,6 +92,12 @@ export interface HistoryToolCall {
   resultTime?: number | null;
 }
 
+/** 助手一步里的内容块，按模型产出的原始顺序排列。 */
+export type HistoryBlock =
+  | { type: "thinking"; text: string }
+  | { type: "text"; text: string }
+  | ({ type: "toolCall" } & HistoryToolCall);
+
 /** 从日志回放出来的一条消息（形状取自 `sessions_api.rs` 的 `history`）。 */
 export interface HistoryMessage {
   /** 角色。`command` / `compaction` 是本地操作留痕，不进模型请求。 */
@@ -106,6 +110,8 @@ export interface HistoryMessage {
   thinking?: string;
   /** 该步的工具调用，顺序与模型产出顺序一致。 */
   toolCalls?: HistoryToolCall[];
+  /** 该步的内容块（思考 / 正文 / 工具调用交错），顺序与模型产出一致；旧接口没有。 */
+  blocks?: HistoryBlock[];
   /** assistant 消息的用量；user 消息没有。 */
   usage?: {
     /** 输入 token（未命中 + 命中）。 */
@@ -156,8 +162,6 @@ export interface CreateSessionOptions {
   cwd?: string;
   /** 思考档；省略用服务端默认。 */
   thinkingLevel?: string;
-  /** 审批策略；省略用配置里的默认。 */
-  policy?: string;
   /** Agent 预设 id；省略用 `standard`。 */
   preset?: string;
 }
@@ -251,15 +255,20 @@ export class SessionsClient {
    * @param id 会话 id。
    * @param level 思考档。
    */
-  public async switchPolicy(id: string, policy: string): Promise<SessionMeta> {
-    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/policy`, {
-      policy,
-    });
-  }
-
   public async switchThinking(id: string, level: string): Promise<SessionMeta> {
     return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/thinking`, {
       level,
+    });
+  }
+
+  /**
+   * 切换智能体（预设）；从下一轮生效。
+   * @param id 会话 id。
+   * @param preset 目标智能体 id。
+   */
+  public async switchPreset(id: string, preset: string): Promise<SessionMeta> {
+    return request<SessionMeta>("POST", `/api/sessions/${encodeURIComponent(id)}/preset`, {
+      preset,
     });
   }
 }

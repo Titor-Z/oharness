@@ -1,6 +1,6 @@
 import { SessionsClient } from "@/lib/api/sessionsClient";
 import { settings } from "@/lib/settings/settings.svelte.ts";
-import { permission } from "@/lib/settings/permission.svelte.ts";
+import { presets } from "@/lib/settings/presets.svelte.ts";
 import type { HistoryMessage, SessionMeta } from "@/lib/api/sessionsClient";
 
 /**
@@ -52,17 +52,22 @@ export class SessionsStore {
     }
   }
 
+  /** 内置预设 id；偏好里存着已不存在的预设时回落到它。 */
+  private presetOrDefault(): string {
+    const wanted = settings.defaultPreset;
+    return presets.find(wanted)?.id ?? "standard";
+  }
+
   /** 新建会话并切过去；主界面随即清空。
    * @param cwd 工作目录；省略用服务端进程的当前目录。
-   */
-  public async create(cwd?: string): Promise<void> {
+   */  public async create(cwd?: string): Promise<void> {
     try {
       await this.discardPending();
       const meta = await this.client.create({
         ...(cwd === undefined ? {} : { cwd }),
         thinkingLevel: settings.thinking,
-        policy: permission.current,
-        preset: settings.defaultPreset,
+        // 偏好里可能存着已被删掉的预设 id（如旧的 plan）；未命中时用内置默认。
+        preset: this.presetOrDefault(),
       });
       this.pending = meta;
       this.currentId = meta.id;
@@ -195,13 +200,13 @@ export class SessionsStore {
   }
 
   /**
-   * 切换会话的审批策略；从下一轮生效。
+   * 切换会话的智能体（预设）；从下一轮生效。
    * @param id 会话 id。
-   * @param policy 策略机器值。
+   * @param preset 目标智能体 id。
    */
-  public async switchPolicy(id: string, policy: string): Promise<void> {
+  public async switchPreset(id: string, preset: string): Promise<void> {
     try {
-      this.patch(await this.client.switchPolicy(id, policy));
+      this.patch(await this.client.switchPreset(id, preset));
       this.error = null;
     } catch (error) {
       this.error = describe(error);

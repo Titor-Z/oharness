@@ -81,10 +81,10 @@
           <Icon glyph={icon} size={14} />
         {/if}
       </span>
-      <span class="title"><TextShimmer active={running}>{title}</TextShimmer></span>
+      <span class="title"><TextShimmer active={running} text={title}>{title}</TextShimmer></span>
       {#if summary !== undefined && summary !== "" && !open}
         <span class="separator" aria-hidden="true"></span>
-        <span class="summary"><TextShimmer active={running}>{summary}</TextShimmer></span>
+        <span class="summary"><TextShimmer active={running} text={summary}>{summary}</TextShimmer></span>
       {/if}
     </div>
   </div>

@@ -31,6 +31,11 @@ pub fn list() -> Result<Value, String> {
                 "source": entry.source,
                 "disabled": entry.disabled,
                 "modelInvocable": entry.model_invocable,
+                "endpoint": entry.endpoint,
+                "auth": entry.auth,
+                "tools": entry.tools,
+                "allow": entry.allow,
+                "scripts": entry.scripts,
                 "updatedAt": entry.updated_at,
                 "userEdited": builtin::user_edited(&home, &format!("skills/{}", entry.name)),
             })
@@ -47,7 +52,7 @@ pub fn list() -> Result<Value, String> {
                     "userEdited".to_string(),
                     json!(builtin::user_edited(
                         &home,
-                        &format!("presets/{}.toml", entry.id)
+                        &format!("presets/{}.md", entry.id)
                     )),
                 );
             }
@@ -67,7 +72,7 @@ pub fn list() -> Result<Value, String> {
         "paths": {
             "home": home.to_string_lossy(),
             "skills": oharness_core::capabilities::paths::skills(&home).to_string_lossy(),
-            "presets": oharness_core::capabilities::paths::presets(&home).to_string_lossy(),
+            "agents": oharness_core::capabilities::paths::agents(&home).to_string_lossy(),
         },
     }))
 }

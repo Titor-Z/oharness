@@ -2,7 +2,6 @@
   import CheckMark from "@/lib/ui/icons/CheckMark.svelte";
   import ComposerPanel from "@/lib/blocks/ComposerPanel.svelte";
   import ConfirmDialog from "@/lib/ui/modal/ConfirmDialog.svelte";
-  import { sessions } from "@/lib/conversation/sessions.svelte.ts";
   import {
     POLICY_OPTIONS,
     permission,
@@ -12,7 +11,8 @@
   /**
    * 卡片内的权限面板。
    *
-   * 三档里「完全权限」开沙箱外的口子，因此仍走一次二次确认。
+   * 这里改的是全局目录权限（沙盒），与具体会话无关；
+   * 三档里「完全权限」开沙盒外的口子，因此仍走一次二次确认。
    */
   interface Props {
     /** 选完、取消或确认后回到输入框。 */
@@ -26,16 +26,8 @@
   /** 待确认的完全权限。 */
   let confirming = $state(false);
 
-  /** 当前会话摘要。 */
-  const current = $derived(
-    sessions.pending ??
-      sessions.active.find((item) => item.id === sessions.currentId) ??
-      sessions.archived.find((item) => item.id === sessions.currentId) ??
-      null,
-  );
-
-  /** 界面显示的策略：会话自己的优先，没有会话时用新会话默认。 */
-  const shown = $derived(current?.policy || permission.current);
+  /** 当前目录权限。 */
+  const shown = $derived(permission.current);
 
   /** 确认当前高亮档。 */
   function pick(): void {
@@ -64,16 +56,12 @@
   }
 
   /**
-   * 落点：有会话改会话，空态改默认。
+   * 改全局目录权限。
    * @param id 策略机器值。
    */
   async function apply(id: PolicyChoice): Promise<void> {
     onDone();
-    if (current === null) {
-      await permission.set(id);
-      return;
-    }
-    await sessions.switchPolicy(current.id, id);
+    await permission.set(id);
   }
 </script>
 

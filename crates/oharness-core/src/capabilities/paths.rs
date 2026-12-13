@@ -11,7 +11,12 @@ pub fn skills(home: &Path) -> PathBuf {
     home.join("skills")
 }
 
-/// 用户级预设目录：`~/.oharness/presets`。
+/// 用户级智能体目录：`~/.oharness/agents`。
+pub fn agents(home: &Path) -> PathBuf {
+    home.join("agents")
+}
+
+/// 旧智能体目录：`~/.oharness/presets`（只读兼容）。
 pub fn presets(home: &Path) -> PathBuf {
     home.join("presets")
 }

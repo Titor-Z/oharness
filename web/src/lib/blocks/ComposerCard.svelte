@@ -4,7 +4,7 @@
   import TextShimmer from "@/lib/ui/text-shimmer/TextShimmer.svelte";
   import { models } from "@/lib/settings/models.svelte.ts";
   import PermissionPanel from "@/lib/blocks/PermissionPanel.svelte";
-  import { settings } from "@/lib/settings/settings.svelte.ts";
+  import { saveSettings, settings } from "@/lib/settings/settings.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
@@ -72,8 +72,26 @@
       null,
   );
 
-  /** 界面显示的策略：会话自己的优先，没有会话时用新会话默认。 */
-  const shownPolicy = $derived(currentSession?.policy || permission.current);
+  /** 当前全局目录权限。 */
+  const shownPolicy = $derived(permission.current);
+
+  /** 当前智能体：有会话看会话，没会话看「新任务默认」；空态也显示胶囊。 */
+  const planActive = $derived((currentSession?.preset ?? settings.defaultPreset) === "plan");
+
+  /**
+   * 切计划智能体：有会话改会话，没会话改「新任务默认」。
+   */
+  async function togglePlan(): Promise<void> {
+    const target = planActive ? "standard" : "plan";
+    const id = currentSession?.id ?? null;
+    if (id === null) {
+      settings.defaultPreset = target;
+      saveSettings();
+      showNotice(target === "plan" ? "新会话将使用计划智能体" : "新会话将使用标准智能体");
+      return;
+    }
+    await sessions.switchPreset(id, target);
+  }
 
   /** 当前策略的界面文案。 */
   const policyLabel = $derived(policyOption(shownPolicy).label);
@@ -82,13 +100,9 @@
     void permission.load();
   });
 
-  /** 落点分两种：已有会话改会话本身，空态改新会话默认。 */
+  /** 写全局目录权限；服务端会把新规则推给已打开的会话。 */
   async function applyPolicy(id: PolicyChoice): Promise<void> {
-    if (currentSession === null) {
-      await permission.set(id);
-      return;
-    }
-    await sessions.switchPolicy(currentSession.id, id);
+    await permission.set(id);
   }
 
   let {
@@ -744,7 +758,22 @@
     await commands.ensure();
     const row = commands.resolve(line.name);
     if (row === undefined) {
-      showNotice(`未知指令 /${line.name}，输入 /help 查看`);
+      const skill = commands.skill(line.name);
+      if (skill === undefined) {
+        showNotice(`未知指令 /${line.name}，输入 /help 查看`);
+        return;
+      }
+      if (skill.disabled) {
+        showNotice(`技能 ${line.name} 已停用，请到 设置 → 内置插件 里开启`);
+        return;
+      }
+      // 技能不是客户端指令：原样交给服务端，由 `expand_skill` 展开正文并跑一轮。
+      const text = editor?.readText() ?? draft;
+      const accepted = onSend?.(text, attachments.ready) !== false;
+      if (!accepted) return;
+      closePalette();
+      clearDraft();
+      attachments.reset();
       return;
     }
     const argument = line.rawInput.trim();
@@ -769,6 +798,9 @@
       case "permission":
         if (argument === "") openPanel("permission");
         else await applyPolicyArgument(argument);
+        break;
+      case "preset":
+        await applyPresetArgument(argument);
         break;
       case "new":
         await sessions.create().catch((error: unknown) => {
@@ -857,6 +889,30 @@
   }
 
   /**
+   * 切换智能体：`/plan` 进入、`/plan off` 退出。
+   * 有会话改会话，没会话改「新任务默认」——plan 与标准是同一层的智能体。
+   * @param argument 参数原文。
+   */
+  async function applyPresetArgument(argument: string): Promise<void> {
+    const wanted = argument.toLowerCase();
+    // 空参数与 on / 名字都算当前指令自己的智能体（计划模式）。
+    const target = wanted === "off" || wanted === "退出" || wanted === "standard" ? "standard" : "plan";
+    const id = currentSession?.id ?? null;
+    if (id === null) {
+      settings.defaultPreset = target;
+      saveSettings();
+      showNotice(target === "plan" ? "新会话将使用计划智能体" : "新会话将使用标准智能体");
+      return;
+    }
+    if ((currentSession?.preset ?? "standard") === target) {
+      showNotice(target === "plan" ? "已经是计划模式" : "已退出计划模式");
+      return;
+    }
+    await sessions.switchPreset(id, target);
+    showNotice(target === "plan" ? "计划模式已开启" : "计划模式已关闭");
+  }
+
+  /**
    * 内联参数切权限：`/permission workspace-write`。
    * @param argument 参数原文。
    */
@@ -867,6 +923,11 @@
     if (option === undefined) {
       const names = POLICY_OPTIONS.map((item) => item.id).join("、");
       showNotice(`没有这个策略：${argument}。可选：${names}`);
+      return;
+    }
+    // 完全权限会放开整机文件，命令行不给快捷口子，必须在权限菜单里二次确认。
+    if (option.id === "full-access") {
+      showNotice("完全权限会放开整机文件，请在左下角的权限菜单里二次确认");
       return;
     }
     await applyPolicy(option.id);
@@ -955,6 +1016,22 @@
           {policyLabel}
           <Icon glyph="chevron-down-outline" size={12} />
         </button>
+        {#if planActive}
+          <span class="plan-pill">
+            <span class="plan-pill-glyph" aria-hidden="true">
+              <span class="rest-glyph"><Icon glyph="plan-outline" size={14} /></span>
+              <span class="hover-glyph"><Icon glyph="close-circle-fill" size={14} /></span>
+            </span>
+            计划
+            <button
+              type="button"
+              class="plan-pill-x"
+              aria-label="退出计划模式"
+              title="点击 × 退出计划模式（/plan off）"
+              onclick={() => void togglePlan()}
+            ></button>
+          </span>
+        {/if}
       </div>
 
       <div class="flex min-w-0 items-center gap-2">
@@ -973,7 +1050,7 @@
         </button>
         {#if busy}
           <span class="flex h-7 items-center text-[12px]/[18px] text-caption">
-            <TextShimmer active>正在运行</TextShimmer>
+            <TextShimmer active text="正在运行">正在运行</TextShimmer>
           </span>
           <button
             type="button"
@@ -1040,6 +1117,104 @@
 
 
 <style>
+  /* 计划智能体胶囊：状态位，不是按钮——只有悬停/聚焦时出现的 × 能关掉它。 */
+  .plan-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 10px 0 8px;
+    border: 0.5px solid var(--chip-file-border);
+    border-radius: 999px;
+    background: var(--chip-file-bg);
+    color: var(--chip-file-fg);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    cursor: default;
+    user-select: none;
+  }
+
+  /* 一个 14px 字形槽：两个图标叠在同一格；静止只有计划图标。 */
+  .plan-pill-glyph {
+    display: inline-grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+  }
+
+  .plan-pill-glyph > span {
+    display: inline-flex;
+    grid-area: 1 / 1;
+    transition:
+      opacity 140ms ease-out,
+      transform 140ms ease-out;
+  }
+
+  .hover-glyph {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+
+  .rest-glyph {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* 关闭热区：只在悬停或键盘聚焦时出现，点它才退；点标签无效。 */
+  .plan-pill-x {
+    position: absolute;
+    top: 50%;
+    left: 2px;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    padding: 0;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-50%);
+    cursor: pointer;
+    transition: opacity 140ms ease-out;
+  }
+
+  @media (hover: hover) {
+    .plan-pill:hover .plan-pill-x {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .plan-pill:hover .rest-glyph {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+
+    .plan-pill:hover .hover-glyph {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  .plan-pill-x:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+    outline: 2px solid var(--chip-file-border);
+    outline-offset: 2px;
+  }
+
+  .plan-pill:has(.plan-pill-x:focus-visible) .rest-glyph {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+
+  .plan-pill:has(.plan-pill-x:focus-visible) .hover-glyph {
+    opacity: 1;
+    transform: scale(1);
+  }
+
   /* 提示冒泡：贴在卡片上方，自动消失；不挤占输入区布局。 */
   .notice-bubble {
     position: absolute;

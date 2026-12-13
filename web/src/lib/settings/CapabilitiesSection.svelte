@@ -107,8 +107,8 @@
     <p class="intro">
       能力都是文件，只在全局级（工作目录里不再读）：技能在
       <code>{data?.paths.skills ?? "~/.oharness/skills"}</code>，MCP 在
-      <code>{data?.mcp.file ?? "~/.oharness/mcp.json"}</code>，预设在
-      <code>presets/</code>。内置项已复制到用户目录，可以直接改；改过的项升级时不会被覆盖。
+      <code>{data?.mcp.file ?? "~/.oharness/mcp.json"}</code>。
+      内置项已复制到用户目录，可以直接改；改过的项升级时不会被覆盖。
     </p>
   </div>
 
@@ -213,47 +213,6 @@
     {/if}
   </section>
 
-  <section class="group">
-    <h3 class="group-head">预设</h3>
-    {#if data === null}
-      <p class="empty">正在读取…</p>
-    {:else}
-      <ul class="rows">
-        {#each data.presets as preset (preset.id)}
-          <li class="row">
-            <span class="row-main">
-              <span class="row-identity">
-                <span class="row-name">{preset.name}</span>
-                <Tag tone="outline">{sourceLabel(preset.source)}</Tag>
-                {#if preset.userEdited}
-                  <Tag tone="outline">已自定义</Tag>
-                {/if}
-                {#if preset.error !== null}
-                  <Tag tone="outline">不可用</Tag>
-                {/if}
-              </span>
-              <span class="row-desc">
-                {preset.description || "（没有描述）"}
-              </span>
-              <span class="row-note">
-                工具 {preset.tools.length === 0 ? "四个内置" : preset.tools.join(" / ")}
-                · 策略 {preset.policy}
-                {#if preset.error !== null}· {preset.error}{/if}
-              </span>
-            </span>
-            <span class="row-actions">
-              {#if preset.userEdited}
-                <button type="button" class="link" onclick={() => reset(`presets/${preset.id}.toml`)}>
-                  恢复默认
-                </button>
-              {/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
-      <p class="note">预设的内容在 Agent 预设页里查看与修改。</p>
-    {/if}
-  </section>
 </div>
 
 {#snippet skillTitle()}

@@ -29,24 +29,34 @@ pub struct SeedFile {
 /// 全部种子文件。
 pub const FILES: &[SeedFile] = &[
     SeedFile {
-        unit: "presets/standard.toml",
-        rel: "presets/standard.toml",
-        body: include_str!("../../../../assets/builtin/presets/standard.toml"),
+        unit: "agents/standard.md",
+        rel: "agents/standard.md",
+        body: include_str!("../../../../assets/builtin/agents/standard.md"),
     },
     SeedFile {
-        unit: "presets/plan.toml",
-        rel: "presets/plan.toml",
-        body: include_str!("../../../../assets/builtin/presets/plan.toml"),
+        unit: "agents/plan.md",
+        rel: "agents/plan.md",
+        body: include_str!("../../../../assets/builtin/agents/plan.md"),
     },
     SeedFile {
-        unit: "presets/minimal.toml",
-        rel: "presets/minimal.toml",
-        body: include_str!("../../../../assets/builtin/presets/minimal.toml"),
+        unit: "skills/todo",
+        rel: "skills/todo/SKILL.md",
+        body: include_str!("../../../../assets/builtin/skills/todo/SKILL.md"),
     },
     SeedFile {
         unit: "skills/oharness-help",
         rel: "skills/oharness-help/SKILL.md",
         body: include_str!("../../../../assets/builtin/skills/oharness-help/SKILL.md"),
+    },
+    SeedFile {
+        unit: "skills/web-search",
+        rel: "skills/web-search/SKILL.md",
+        body: include_str!("../../../../assets/builtin/skills/web-search/SKILL.md"),
+    },
+    SeedFile {
+        unit: "skills/web-fetch",
+        rel: "skills/web-fetch/SKILL.md",
+        body: include_str!("../../../../assets/builtin/skills/web-fetch/SKILL.md"),
     },
 ];
 
@@ -133,9 +143,40 @@ pub fn materialize(home: &Path) -> Result<Materialized, String> {
             }
         }
     }
+    retire_stale(home, &mut record);
     write_record(home, &record)?;
     super::skills::invalidate();
     Ok(out)
+}
+
+/// 退掉已经不再是种子的旧单元：文件未被用户改过就删掉，改过的保留。
+/// @param home 用户根目录。
+/// @param record 种子记录（会就地移除已退掉的条目）。
+fn retire_stale(home: &Path, record: &mut Record) {
+    let live: Vec<&str> = FILES.iter().map(|file| file.unit).collect();
+    let stale: Vec<String> = record
+        .seeds
+        .keys()
+        .filter(|unit| !live.contains(&unit.as_str()))
+        .cloned()
+        .collect();
+    for unit in stale {
+        let path = home.join(&unit);
+        // 文件已经不在了（例如单元被改名搬迁）也算「没改过」，只摘记录。
+        let untouched = !path.exists()
+            || record
+                .seeds
+                .get(&unit)
+                .map(|entry| entry.digest == super::digest_of(&path).unwrap_or_default())
+                .unwrap_or(false);
+        if untouched {
+            match path.is_dir() {
+                true => drop(std::fs::remove_dir_all(&path)),
+                false => drop(std::fs::remove_file(&path)),
+            }
+        }
+        record.seeds.remove(&unit);
+    }
 }
 
 /// 按单元归并种子文件。
@@ -196,7 +237,10 @@ pub fn seed_record_ids(home: &Path, scope: &str) -> Vec<String> {
         };
         let name = match rest.strip_suffix(".toml") {
             Some(value) => value.to_string(),
-            None => rest.to_string(),
+            None => match rest.strip_suffix(".md") {
+                Some(value) => value.to_string(),
+                None => rest.to_string(),
+            },
         };
         out.push(name);
     }

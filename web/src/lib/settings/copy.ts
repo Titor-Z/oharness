@@ -85,8 +85,9 @@ export const MODELS_COPY = {
 
 /** Agent 预设页。 */
 export const PRESETS_COPY = {
-  nav: "Agent 预设",
-  intro: "选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。",
+  nav: "智能体",
+  intro:
+    "选择智能体：它决定这个会话用哪些工具、按什么方式工作。会话内可用 /plan 切换智能体，随时能切回来。",
   builtInGroup: "内置",
   customGroup: "自定义",
   presetStandardName: "标准模式",

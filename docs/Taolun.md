@@ -656,3 +656,38 @@
 - 决定（用户）：输入框右下角的「模型 · 思考强度」是独立的一套 UI 与弹窗，不与 `/model`、`/think` 的列表弹窗合并。
 - 实现：恢复 chip 的小弹窗 `blocks/ModelMenu.svelte`（`.popover` 贴着 chip 上方，根层「模型 / 推理等级」两行，各下钻到自己的列表，下钻层有返回钮、`Esc` 先回根层再收起、当前项打勾）；`/model`、`/think` 仍走 `CommandMenu` 的列表弹窗（卡片上方、带搜索、`/model` 打开即聚焦搜索框）。`ComposerPanel` 重新提供 `onback` / `headless` 两个可选扩展。
 - 校验：`npx svelte-check` 0/0；CDP 实测：点 chip 打开的是 `.popover`（不是 `.menu`），文案「模型 | xing4.1-preview | 推理等级 | low」，下钻档位后有返回钮、返回正常、`Esc` 收起；`/model` 与 `/think` 打开的仍是卡片上方的列表弹窗（含 `512K` 容量与档位清单）。
+
+### 议题五十一：思考与正文的分节顺序、正文区串入小节输出（TL20261214T032630）
+
+- 现象（用户）：思考小节与它那一步的正文顺序对不上；AI 回答的正文显示区里出现了本该留在过程小节里的内容；运行中的行看起来写了两遍。
+- 根因一（顺序与串位）：`conversation.svelte.ts` 里正文与思考走 `StreamBuffer` 按动画帧延后写入，而 `toolStart` / `toolEnd` 是同步立刻改结构，且 `endTool()` 会置 `stepClosed`。模型一步的真实顺序是「思考 → 正文 → 工具调用」，但工具事件先到，于是工具块被插到该消息最前（块序变成工具、思考、正文），而帧缓冲里的思考与正文随后 flush 时 `stepClosed` 已被置真，被当成下一步的内容新开一条消息 —— 顺序错位，且那条只有正文的消息会被 `answerOf()` 判成「最终回答」，渲染进分组外的正文区。
+- 根因二（重复）：`TextShimmer` 把装饰副本渲染成真实 DOM 节点。两层位置完全重合（实测 `.content` 与 `.decoration` 的矩形一致），屏幕上是一行，但 `innerText`、无障碍快照与任何非选区取文都会得到两份。会话日志里每步只有一条 `toolCall`，可排除服务端重复派发。
+- 修复一：`send()` 的回调边界先 flush 再改结构 —— `onDelta` 先写思考、`onReasoning` 先写正文、`onToolStart` / `onToolEnd` / `onDone` 先 `flushAll()`；新增 `finish()` 里的 `dropEmptyTail()`，丢掉没有任何内容块的尾巴（中断时 `stop()` 补的那条保留）。
+- 修复二：`TextShimmer` 新增 `text` 属性，装饰副本改由伪元素 `content: attr(data-shimmer-text)` 生成，DOM 里只留一份可读文本；`.sweep` / `.highlight` 补 `display: flex; align-items: center` 以对齐 `.content` 的垂直居中。四处调用点（分组头、工具行、思考行、运行状态、输入区「正在运行」）都传入原文。
+- 渲染分家：`Transcript.svelte` 的 `stepRows` 按块类型严格分流 —— 思考只进 `ReasoningRow`、工具只进 `ProcessRow`、正文只进 `Markdown`，空正文不渲染；`answerOf()` 只服务分组外的正文区。
+- 新增开关：`settings.showThinking`（默认开）+ 设置 → 通用「显示思考」一行。关闭后思考行整块不渲染，`kindsOf()` 不再把思考算作一类，分组标题不会出现「已完成分析」。
+- 校验：`npx svelte-check` 0/0；CDP 实测两轮（读文件 + 被策略拒绝的 bash）：运行中形状为「分组头 → 思考 → 正在读取文件 → 正在运行命令 → 思考 → 正文」，每行只出现一次；`title.innerText` 与 `getSelection().toString()` 均为单份；截图中运行行只显示一行。
+
+### 议题五十一补记：折叠态无正文时的提示（TL20261214T034500）
+
+- 现象：模型把最终回答整段写进思考块时，正文为空；关掉「显示思考」后那一轮只剩「已完成，用时 N秒」，看起来像内容丢了。
+- 实现：`Transcript.svelte` 折叠态在 `repliesOf()` 拿不到任何非空正文时补一行灰字「本轮没有正文」（`.no-body`，tertiary 色、与正文同字号行高）；展开态不显示，因为分组里还有思考与工具行。
+- 校验：`npx svelte-check` 0/0；CDP 实测（`showThinking=false`）打开 `oh-1797190049680-c955`（该轮正文为空），`.assistant` 文本为「已完成，用时 4秒 / 本轮没有正文」。
+
+### 议题五十二：智能体（原「预设」）与计划模式（TL20261214T043000）
+
+- 认知（用户）：dsh 是三层分开的 —— 技能（按需加载的操作手册）、预设（Cordis 插件组合声明）、计划模式（独立宿主插件：日志状态 + `plan:policy` 段 + `exit_plan_mode` 工具）。我们不走这条路。
+- 决定一：把「预设」更名为「智能体」，语义取 pi / opencode 的 personality —— 工具白名单 + 提示词段，一个会话同一时刻只跑一个，但**可在会话内随时更换**（这是与多数 harness 的关键差异：他们一个会话只能选一种模式）。
+- 决定二：**计划模式就是第二个内置智能体** `plan`，不引入任何专用插件、状态机或退出工具；沙盒（全局目录权限）照旧独立，智能体改不动它。
+- 决定三：**只有用户能切智能体**，模型不能自我切换；模型想退出计划，只能在正文里询问用户，由用户点胶囊或 `/plan off`。（我们没有审批/问询通道，故不做确认卡。）
+- 决定四：不再把 plan 做成技能，撤回上一轮做的技能激活内核（`SkillChange` / `ActiveSkill` / `Runtime.skills` / `skills_from`），保留 `SkillEntry.tools` 字段留给将来的「技能收窄」。
+- 实现：`assets/builtin/presets/plan.md`（`tools: read, skill`，正文含「计划后询问是否开始执行」）；`command.rs` 增 `CommandKind::Preset` 与 `/plan`（别名「计划」，`/plan off` 退出）；`sessions_api::switch_preset` + `POST /api/sessions/{id}/preset`（写 `PresetChange` 快照）；输入框左下角「计划」胶囊（点击退出）与卡片上方指令活动行；标题栏「智能体 · 名称」跟随会话；新增内置 `todo` 技能（清单协议）；`/技能名` 可直接发送（原先被当成未知指令拦住）。
+- 校验：`cargo test --workspace` 全绿（core 154、cost 12、serve 26、contract 7、sessions 1）、`cargo fmt --check`、`npx svelte-check` 0/0；实测 `/api/commands` 出现 `plan(preset)`、`/api/capabilities` 显示 `plan` 与 `standard` 两个智能体、`todo` 技能存在、旧 `skills/plan` 已退役、`POST /api/sessions/{id}/preset` 在 plan 与 standard 之间往返均回读正确。
+
+### 议题五十三：智能体格式对齐 opencode（TL20261214T051000）
+
+- 来源（用户）：指出 opencode 的 agent 配置更标准。抓取 `https://opencode.ai/docs/agents/` 核实：文件在 `agents/<name>.md`，frontmatter 为 `description` / `mode`(`primary|subagent|all`) / `model`(`provider/model#level`) / `system` / `permissions`（`{action, resource, effect}` 规则数组，按序追加、最后命中）/ `steps` / `hidden` / `color` / `disabled` / `name`，正文即 system prompt；也支持 JSONC 内联与 `default_agent`。
+- 决定：照抄形状。`permissions` 的三段式正好替代我们上一轮自造的 `allow` / `deny` 逗号串，也正好是权限对照表将来的形状。
+- 实现：引 `serde_norway` 并把 frontmatter 读取抽成 `capabilities/frontmatter.rs`（技能与智能体共用，支持标量、列表、对象数组）；智能体目录改为 `~/.oharness/agents/`，旧 `presets/` 只读兼容；`Preset` 增 `mode` / `model` / `system` / `permissions` / `steps` / `hidden` / `color` / `disabled`，`tools` 由规则派生（`read→read`、`edit|write→edit`、`bash→shell`、`skill→skill`），`ask` 按 `deny` 处理；`PresetChange` 事件增 `model` 快照，切会话或切智能体时按 `provider/model[#level]` 覆盖绑定并校验存在性；内置两个智能体改写为新格式（`standard` 五工具、`plan` 只读 + skill）。
+- 不做：JSONC 内联配置、`subagent`、`steps` 的实际限制、`ask` 效果、`temperature`。
+- 校验：`cargo test --workspace` 全绿（core 154、cost 12、serve 26、contract 7、sessions 1）、`cargo fmt --check`、`npx svelte-check` 0/0。

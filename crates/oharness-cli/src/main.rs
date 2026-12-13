@@ -282,11 +282,6 @@ fn run_agent(args: &[String], flags: &HashMap<String, String>) -> ExitCode {
         mcp_tools: Vec::new(),
         home: oharness_core::config::home(),
         compaction: load_compaction(),
-        // 命令行规则来自 TOML 或 `--allow-all`，不属于三档策略。
-        policy_name: match flags.contains_key("allow-all") {
-            true => "full-access".to_string(),
-            false => "custom".to_string(),
-        },
     };
 
     let mut agent = match Agent::create(config) {

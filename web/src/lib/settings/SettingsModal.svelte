@@ -25,7 +25,7 @@
     { id: "general", label: "通用设置", glyph: "settings-outline" },
     { id: "models", label: "模型", glyph: "data-outline" },
     { id: "plugins", label: "内置插件", glyph: "personalization-outline" },
-    { id: "agent-presets", label: "Agent 预设", glyph: "agent-preset-outline" },
+    { id: "agent-presets", label: "智能体", glyph: "agent-preset-outline" },
   ];
 
   let active = $state("general");

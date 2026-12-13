@@ -65,13 +65,6 @@ pub enum SessionEntry {
         #[serde(rename = "modelId")]
         model_id: String,
     },
-    /// 审批策略变更。会话内可多次发生，下一轮生效。
-    PolicyChange {
-        /// 发生时间。
-        timestamp: String,
-        /// 策略：`read-only` / `workspace-write` / `full-access`。
-        policy: String,
-    },
     /// 预设变更。会话内可多次发生，快照随之更新。
     PresetChange {
         /// 发生时间。
@@ -87,6 +80,9 @@ pub enum SessionEntry {
         /// 该预设挂的 MCP 工具快照（名字 + schema）；建会话时冻结。
         #[serde(rename = "mcpTools", default)]
         mcp_tools: Vec<crate::capabilities::mcp::ToolSchema>,
+        /// 该预设声明的模型：`provider/model[#level]`；空表示跟随会话。
+        #[serde(default)]
+        model: String,
     },
     /// 思考档变更。
     ThinkingLevelChange {

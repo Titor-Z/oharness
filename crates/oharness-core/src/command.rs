@@ -28,6 +28,8 @@ pub enum CommandKind {
     Compact,
     /// 选本地文件作为附件。
     Attach,
+    /// 切换智能体预设（如 `/plan`）。
+    Preset,
 }
 
 /// 一条指令的目录项。
@@ -120,6 +122,15 @@ pub fn commands() -> Vec<CommandDescriptor> {
             icon: "paperclip-outline".to_string(),
             kind: CommandKind::Attach,
             input_hint: None,
+        },
+        CommandDescriptor {
+            name: "plan".to_string(),
+            aliases: vec!["计划".to_string()],
+            title: "计划模式".to_string(),
+            description: "切换智能体：/plan 进入计划模式，/plan off 退出".to_string(),
+            icon: "agent-preset-outline".to_string(),
+            kind: CommandKind::Preset,
+            input_hint: Some("off".to_string()),
         },
         CommandDescriptor {
             name: "help".to_string(),

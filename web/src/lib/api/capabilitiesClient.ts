@@ -26,13 +26,33 @@ export interface CapabilitySkill {
   disabled: boolean;
   /** 是否暴露给模型。 */
   modelInvocable: boolean;
+  /** 接入点；空表示不需要网络。 */
+  endpoint: string;
+  /** 激活时允许的工具（只收窄）。 */
+  tools: string[];
+  /** 鉴权用的环境变量名，写成 `$NAME`。 */
+  auth: string;
+  /** 本技能需要调用的权限表条目 id。 */
+  allow: string[];
+  /** 随技能分发的脚本相对路径。 */
+  scripts: string[];
   /** 最近修改时间，epoch 秒。 */
   updatedAt: number;
   /** 内置项是否被改过。 */
   userEdited: boolean;
 }
 
-/** 一个预设。 */
+/** 一条权限规则，形状照 opencode。 */
+export interface PermissionRule {
+  /** 动作：read / edit / shell / skill / mcp。 */
+  action: string;
+  /** 资源模式（当前只保存）。 */
+  resource: string;
+  /** 效果：allow / deny / ask（ask 按 deny 处理）。 */
+  effect: string;
+}
+
+/** 一个智能体（原「预设」）。 */
 export interface CapabilityPreset {
   /** 预设 id。 */
   id: string;
@@ -40,10 +60,24 @@ export interface CapabilityPreset {
   name: string;
   /** 描述。 */
   description: string;
-  /** 工具白名单。 */
+  /** 由权限规则派生的工具名。 */
   tools: string[];
-  /** 策略名。 */
-  policy: string;
+  /** 模式：`primary`（本轮只支持它）。 */
+  mode: string;
+  /** 模型：`provider/model` 或 `provider/model#level`；null 表示跟随会话。 */
+  model: string | null;
+  /** `system` 字段的追加段。 */
+  system: string;
+  /** 权限规则，按书写顺序取最后命中。 */
+  permissions: PermissionRule[];
+  /** 单轮步数上限（只保存，未接入）。 */
+  steps: number | null;
+  /** 是否在界面隐藏。 */
+  hidden: boolean;
+  /** 展示色。 */
+  color: string | null;
+  /** 是否停用。 */
+  disabled: boolean;
   /** 追加的系统提示词段。 */
   promptSection: string;
   /** 来源。 */

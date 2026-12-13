@@ -54,7 +54,7 @@
         <path d={REST_PATH} stroke="currentColor" stroke-width={1} />
       </svg>
     </span>
-    <TextShimmer active>{label}</TextShimmer>
+    <TextShimmer active text={label}>{label}</TextShimmer>
   </span>
 </div>
 

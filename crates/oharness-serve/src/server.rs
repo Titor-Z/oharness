@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 
 use oharness_core::config::Config;
+use oharness_core::config::Policy as PolicyChoice;
 use oharness_core::sessions;
 use oharness_core::turn_event::TurnEvent;
 
@@ -300,9 +301,21 @@ fn create_session(body: &[u8]) -> Result<Value, String> {
     let model = value.get("model").and_then(Value::as_str);
     let cwd = value.get("cwd").and_then(Value::as_str);
     let level = value.get("thinkingLevel").and_then(Value::as_str);
-    let policy = value.get("policy").and_then(Value::as_str);
     let preset = value.get("preset").and_then(Value::as_str);
-    sessions_api::global()?.create(provider, model, cwd, level, policy, preset)
+    sessions_api::global()?.create(provider, model, cwd, level, preset)
+}
+
+/// 写全局目录权限，并推到所有已打开的会话。
+fn set_policy(body: &[u8]) -> Result<Value, String> {
+    let value = config_api::set_policy(body)?;
+    let name = value
+        .get("policy")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if let Some(choice) = PolicyChoice::by_name(name) {
+        sessions_api::global()?.apply_policy(choice)?;
+    }
+    Ok(value)
 }
 
 /// 改名。
@@ -353,11 +366,14 @@ fn session_action(id: &str, action: &str, body: &[u8]) -> Result<Value, String> 
             sessions.switch_thinking(id, level)
         }
         "policy" => {
-            let policy = value
-                .get("policy")
+            Err("目录权限是全局设置，请在左下角权限菜单或 POST /api/policy 里修改".to_string())
+        }
+        "preset" => {
+            let preset = value
+                .get("preset")
                 .and_then(Value::as_str)
-                .ok_or_else(|| "缺少字段 policy".to_string())?;
-            sessions.switch_policy(id, policy)
+                .ok_or_else(|| "缺少字段 preset".to_string())?;
+            sessions.switch_preset(id, preset)
         }
         "compact" => {
             let focus = value.get("focus").and_then(Value::as_str);
@@ -504,7 +520,7 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             reply(&mut stream, &cors, saved)
         }
         ("GET", "/api/policy") => reply(&mut stream, &cors, config_api::policy()),
-        ("POST", "/api/policy") => reply(&mut stream, &cors, config_api::set_policy(&request.body)),
+        ("POST", "/api/policy") => reply(&mut stream, &cors, set_policy(&request.body)),
         ("GET", "/api/providers") => reply(&mut stream, &cors, config_api::providers()),
         ("POST", "/api/providers") => reply(
             &mut stream,

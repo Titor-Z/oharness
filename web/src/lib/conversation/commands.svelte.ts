@@ -108,6 +108,7 @@ export function detectTrigger(
 
 /** 指令行的图标：与 dsh 的菜单字形对齐，未知指令回落星形。 */
 const COMMAND_GLYPHS: Record<string, IconGlyph> = {
+  plan: "agent-preset-outline",
   model: "sparkle",
   thinking: "think-outline",
   permission: "shield-outline",

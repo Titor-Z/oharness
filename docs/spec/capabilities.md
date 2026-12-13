@@ -22,7 +22,7 @@
 | 技能 | `~/.oharness/skills/<name>/SKILL.md`（+ 同伴文件） | 目录树 |
 | 技能启停 | `~/.oharness/skills.json` 的 `disabled: [name]` | 小 JSON |
 | MCP 服务器 | `~/.oharness/mcp.json` 的 `mcpServers` | 单 JSON（兼容 pi / Claude Desktop） |
-| 预设 | `~/.oharness/presets/<id>.toml` | 单文件一预设 |
+| 智能体 | `~/.oharness/agents/<id>.md` | 单文件一个智能体（YAML frontmatter + 正文） |
 | 内置种子 | 仓内 `assets/builtin/{skills,presets}/**` | 随程序发布，只读 |
 | 配置 | `.nodb` 集合 `config` | 单文档 |
 | 会话索引 | `.nodb` 集合 `sessions` | 派生数据 |
@@ -110,29 +110,56 @@ MCP 服务器进程崩溃、超时、协议错，一律转成本轮该工具的 
 - 现状：配置、探测、stdio 调用、Streamable HTTP 调用都已可用；**每次调用起一个一次性会话**
   （stdio 起进程、HTTP 各发一次请求），长连接与 OAuth 未做。
 
-## 八、预设
+## 八、智能体（原「预设」）
 
-`~/.oharness/presets/<id>.toml`：
+`~/.oharness/agents/<id>.md`，格式对齐 opencode 的 agent 文件（详见 `agents.md`）：
 
-```toml
-id = "plan"
-name = "计划模式"
-description = "先给方案，确认后再动手。"
-tools = ["read", "bash"]
-policy = "read-only"
-promptSection = "先给出可审阅的计划，得到确认前不要修改文件或执行命令。"
+```markdown
+---
+name: plan
+description: 只读探索，先给出可审阅的计划。
+mode: primary
+model: default
+permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: edit
+    resource: "*"
+    effect: deny
+---
+先给出可审阅的计划，得到确认前不要修改文件或执行命令。
 ```
 
-- `policy` 取值同现有策略枚举（`read-only` / `workspace-write` / `full-access`）。
-- 未知工具名或未知策略在读取时报错，该预设标记为不可用，不静默丢弃。
-- 内置三条：`standard`（全量四工具、`workspace-write`、无追加段）、`plan`、`minimal`。
+- 智能体 = **人格设定**：工具集 + 提示词段 + 可选模型。会话内可随时切换（`/plan`、胶囊、chip），
+  切换写 `PresetChange` 快照（含工具、提示词段与 `model`）。
+- 切换只能由用户发起，模型不能自己切（与 pi / opencode 一致）。
+- `permissions` 是 `{action, resource, effect}` 规则数组，按书写顺序取最后命中；`resource` 暂不参与判定，
+  `ask` 按 `deny` 处理。工具集由规则派生：`read→read`、`edit|write→edit`、`bash→shell`、`skill→skill`。
+- `model` 写 `provider/model` 或 `provider/model#level`，`default` 跟随会话；未知供应商/模型直接报错。
+- 内置两个：`standard`（五工具全允许）与 `plan`（只允许 `read` 与 `skill`）。
+- 背景：目录权限是**全局沙盒**（`config.agent.policy`），智能体只收窄不放开，不碰沙盒。
 
-## 九、parity 口径
+## 九、技能（补充）
 
-parity 轨（请求体与 Pi 逐字一致）只覆盖**默认装配**：`standard` 预设、无技能加载、无 MCP 服务器。
+`skills/<name>/SKILL.md` 的 frontmatter 除 `name` / `description` / `disable-model-invocation` 外支持：
+
+| 字段 | 含义 |
+|---|---|
+| `tools` | 本技能声明需要的工具（只收窄，不放宽；当前仅作数据，激活机制未做） |
+| `allow` / `deny` | 权限表条目声明（同上，预留） |
+| `endpoint` / `auth` | 联网类技能的接入点与 `$ENV` 鉴权引用 |
+| `scripts` | 随技能分发的脚本相对路径 |
+
+内置技能：`oharness-help`（项目速查）、`todo`（任务清单协议）、`web-search` / `web-fetch`（联网模板，接入点留空由用户填）。
+
+## 十、parity 口径
+
+parity 轨（请求体与 Pi 逐字一致）只覆盖**四工具装配**：老会话（快照为空）退回 `read`/`bash`/`edit`/`write`，
+或显式只允许这四个工具的智能体；`skill` 工具与技能加载一旦出现即退出 parity 覆盖。
 一旦启用任何扩展就退出 parity 覆盖，报告与 `docs/reports/` 里必须写明当时的装配。
 
-## 十、不做
+## 十一、不做
 
 插件市场与远程安装、npm 包加载、MCP 的 resources / prompts 两类能力、OAuth、文件变更实时监听、
 在网页里编辑技能正文（一期只做只读查看 + 在外部编辑器打开）。

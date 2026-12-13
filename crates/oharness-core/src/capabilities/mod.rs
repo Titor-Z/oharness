@@ -4,6 +4,7 @@
 //! 本模块负责路径约定、扫描、内置物化与配置解析，不含装配进请求的部分。
 
 pub mod builtin;
+pub mod frontmatter;
 pub mod mcp;
 pub mod mcp_client;
 pub mod paths;
@@ -101,27 +102,23 @@ mod tests {
     fn materialize_writes_then_keeps_user_edits() {
         let home = temp_home("seed");
         let first = builtin::materialize(&home).expect("首次物化");
-        assert!(first.created.contains(&"presets/standard.toml".to_string()));
-        assert!(home.join("presets/standard.toml").is_file());
+        assert!(first.created.contains(&"agents/standard.md".to_string()));
+        assert!(home.join("agents/standard.md").is_file());
         assert!(home.join("skills/oharness-help/SKILL.md").is_file());
 
         let second = builtin::materialize(&home).expect("再次物化");
-        assert!(
-            second
-                .updated
-                .contains(&"presets/standard.toml".to_string())
-        );
+        assert!(second.updated.contains(&"agents/standard.md".to_string()));
 
         std::fs::write(
-            home.join("presets/standard.toml"),
+            home.join("agents/standard.md"),
             "id = \"standard\"\nname = \"改过的\"\n",
         )
         .expect("改文件");
         let third = builtin::materialize(&home).expect("改后再物化");
-        assert!(third.kept.contains(&"presets/standard.toml".to_string()));
-        let text = std::fs::read_to_string(home.join("presets/standard.toml")).expect("读文件");
+        assert!(third.kept.contains(&"agents/standard.md".to_string()));
+        let text = std::fs::read_to_string(home.join("agents/standard.md")).expect("读文件");
         assert!(text.contains("改过的"));
-        assert!(builtin::user_edited(&home, "presets/standard.toml"));
+        assert!(builtin::user_edited(&home, "agents/standard.md"));
     }
 
     #[test]
@@ -136,6 +133,17 @@ mod tests {
             .expect("找到内置技能");
         assert_eq!(help.source, skills::Source::Builtin);
         assert!(help.model_invocable);
+
+        // 内置 todo 技能：清单协议，不收窄工具。
+        let todo = scan
+            .skills
+            .iter()
+            .find(|item| item.name == "todo")
+            .expect("内置 todo 技能");
+        assert!(todo.model_invocable);
+        assert!(todo.tools.is_empty());
+        // 计划模式是智能体，不是技能。
+        assert!(scan.skills.iter().all(|item| item.name != "plan"));
 
         skills::set_disabled(&home, &["oharness-help".to_string()]).expect("写停用");
         let scan = skills::scan(&home);
@@ -173,26 +181,28 @@ mod tests {
         let table = presets::load(&home);
         let standard = table.get("standard").expect("标准预设");
         assert!(standard.usable());
-        assert_eq!(standard.tools.len(), 4);
+        assert_eq!(standard.tools.len(), 5);
         assert_eq!(standard.source, skills::Source::Builtin);
-        let plan = table.get("plan").expect("计划预设");
-        assert_eq!(plan.tools, vec!["read".to_string()]);
+        // 两个内置智能体：标准与计划；计划不再是一个技能。
+        let plan = table.get("plan").expect("计划智能体");
+        assert!(plan.usable());
+        assert_eq!(plan.tools, vec!["read".to_string(), "skill".to_string()]);
         assert!(!plan.prompt_section.is_empty());
 
         std::fs::write(
-            home.join("presets/broken.toml"),
-            "id = \"broken\"\nname = \"坏\"\ntools = [\"nope\"]\npolicy = \"read-only\"\n",
+            home.join("agents/broken.md"),
+            "---\ndescription: 坏\nmode: subagent\n---\n",
         )
-        .expect("写坏预设");
+        .expect("写坏智能体");
         let table = presets::load(&home);
-        let broken = table.get("broken").expect("坏预设仍列出");
+        let broken = table.get("broken").expect("坏智能体仍列出");
         assert!(!broken.usable());
         assert!(
             broken
                 .error
                 .clone()
                 .unwrap_or_default()
-                .contains("未知工具")
+                .contains("暂不支持")
         );
     }
 

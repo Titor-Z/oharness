@@ -7,8 +7,8 @@
   import ReasoningRow from "@/lib/blocks/ReasoningRow.svelte";
   import ProcessRow from "@/lib/blocks/ProcessRow.svelte";
   import DisclosureRow from "@/lib/ui/disclosure/DisclosureRow.svelte";
-  import { policyFor, stepRunsGrouped } from "@/lib/conversation/presentation";
-  import { categories, kindOfTool, processTitle } from "@/lib/conversation/processGroup";
+  import { policyFor } from "@/lib/conversation/presentation";
+  import { categories, kindOfTool, processTitle, thinkingTitle } from "@/lib/conversation/processGroup";
   import type { ProcessKind } from "@/lib/conversation/processGroup";
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { reveal } from "@/lib/ui/motion/reveal.ts";
@@ -147,12 +147,17 @@
     return Math.max(1000, last.time - turn.user.time);
   }
 
-  /** 本轮的过程类别，按首次出现排序。 */
+  /** 本轮的过程类别，按首次出现排序；不显示思考时它不算一类。 */
   function kindsOf(turn: Turn): ProcessKind[] {
     const kinds: ProcessKind[] = [];
     for (const step of turn.steps) {
-      if (step.thinking !== "") kinds.push("thinking");
-      for (const call of step.toolCalls) kinds.push(kindOfTool(call.name));
+      for (const block of step.blocks) {
+        if (block.kind === "thinking") {
+          if (settings.showThinking) kinds.push("thinking");
+        } else if (block.kind === "toolCall") {
+          kinds.push(kindOfTool(block.call.name));
+        }
+      }
     }
     return categories(kinds);
   }
@@ -162,19 +167,54 @@
     return index === turns.length - 1;
   }
 
-  /** 过程行是否可折叠：有思考或有工具调用。 */
+  /** 过程行是否可折叠：有可显示的工具调用，或开着的思考。 */
   function hasProcess(turn: Turn): boolean {
-    return turn.steps.some((step) => step.thinking !== "" || step.toolCalls.length > 0);
+    return turn.steps.some((step) =>
+      step.blocks.some(
+        (block) =>
+          (block.kind === "thinking" && settings.showThinking) || block.kind === "toolCall",
+      ),
+    );
   }
 
-  /** 折叠后要显示的回复：`all` 是每步正文，`final` 只留最后一段非空正文。 */
+  /**
+   * 本轮是否有正文。
+   * @param step 一步。
+   */
+  function hasText(step: TurnMessage): boolean {
+    return step.blocks.some((block) => block.kind === "text" && block.text.trim() !== "");
+  }
+
+  /**
+   * 最终回答：只看最后一步，且这一步没有工具调用、有正文。
+   * 与 dsh `turn-process.ts` 的 `latestAnswer` 一致；否则这一轮没有独立回答。
+   * 它只用于**分组外**的正文区，中间步骤的正文一律留在分组内。
+   * @param turn 一轮。
+   */
+  function answerOf(turn: Turn): TurnMessage | undefined {
+    const last = turn.steps.at(-1);
+    if (last === undefined || last.toolCalls.length > 0) return undefined;
+    return hasText(last) ? last : undefined;
+  }
+
+  /** 折叠后要显示的回复：`all` 是每步正文，`final` 只留最终回答。 */
   function repliesOf(turn: Turn): TurnMessage[] {
-    const speaking = turn.steps.filter((step) => step.text.trim() !== "");
+    const speaking = turn.steps.filter(hasText);
     if (settings.foldedReplies === "final") {
-      const last = speaking.at(-1);
-      return last === undefined ? [] : [last];
+      const answer = answerOf(turn);
+      return answer === undefined ? [] : [answer];
     }
     return speaking;
+  }
+
+  /**
+   * 依次渲染一步的正文块。
+   * @param step 一步。
+   */
+  function textsOf(step: TurnMessage): string[] {
+    return step.blocks.flatMap((block) =>
+      block.kind === "text" && block.text !== "" ? [block.text] : [],
+    );
   }
 
   /** 跟底意图；阈值与规则见 `scrollFollow.ts`。 */
@@ -252,6 +292,16 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  // 一轮结束时收尾：尾部状态行、折叠与字体布局都在此时定型，
+  // 再补一次贴底，避免滚动条停在最后一句话上方。
+  $effect(() => {
+    if (conversation.streaming) return;
+    const frame = requestAnimationFrame(() => {
+      if (follow.isFollowing()) follow.jumpToBottom();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   $effect(() => {
     void conversation.messages.length;
     updateActive();
@@ -271,16 +321,19 @@
   <TurnRail items={railItems} activeTurn={activeTurn} onJump={jumpToTurn} />
 
   <div class="scroll" bind:this={scroller} onscroll={() => { follow.notifyScroll(); updateActive(); }}>
-  {#snippet stepRows(step: TurnMessage, streaming: boolean)}
-    {#if step.thinking !== ""}
-      <ReasoningRow
-        text={step.thinking}
-        running={streaming && step.toolCalls.length === 0}
-        previewSettled={policy.settledReasoningPreview}
-      />
-    {/if}
-    {#each step.toolCalls as call (call.id)}
-      <ProcessRow {call} />
+  {#snippet stepRows(step: TurnMessage, streaming: boolean, answer: TurnMessage | undefined)}
+    {#each step.blocks as block, index (index)}
+      {#if block.kind === "thinking" && settings.showThinking}
+        <ReasoningRow
+          text={block.text}
+          running={streaming && step.toolCalls.length === 0}
+          previewSettled={policy.settledReasoningPreview}
+        />
+      {:else if block.kind === "toolCall"}
+        <ProcessRow call={block.call} />
+      {:else if block.kind === "text" && step !== answer && block.text.trim() !== ""}
+        <Markdown text={block.text} />
+      {/if}
     {/each}
   {/snippet}
 
@@ -296,9 +349,8 @@
       {@const foldable = hasProcess(turn)}
       {@const kinds = kindsOf(turn)}
       {@const deferred = settings.collapse === "next-input" && index === turns.length - 1}
-      {@const grouped = stepRunsGrouped(policy, running, deferred) && kinds.length > 0}
       {@const open = running || (manual[index] ?? defaultOpen(foldable, deferred))}
-      {@const answer = settings.foldedReplies === "final" && !running ? repliesOf(turn)[0] : undefined}
+      {@const answer = running ? undefined : answerOf(turn)}
       {#if turn.user !== null}
         <div class="user-row" data-turn={index}>
           <div class="bubble">
@@ -319,51 +371,50 @@
             onToggle={() => (manual[index] = !open)}
           />
         {/if}
-        {#if running}
-          <!-- 运行中：过程行直接平铺（同 dsh 的 flat 最新轮），尾部是蓝色运行状态；正文区不渲染。 -->
-          <div class="group-rows">
-            {#each turn.steps as step}
-              {@render stepRows(step, running)}
-            {/each}
-            {#each turn.steps as step}
-              {#if step.text !== ""}
-                <Markdown text={step.text} />
-              {/if}
-            {/each}
-          </div>
-          <RunningStatus startTime={turn.user?.time ?? null} />
-        {:else if open}
+        {#if open}
           {#if kinds.length > 0}
             <div use:reveal>
               <DisclosureRow
                 icon="plan-outline"
-                title={processTitle(kinds)}
-                open={grouped ? (groupOpen[index] ?? isLatest(index)) : true}
-                expandable={grouped}
-                onToggle={() => grouped && (groupOpen[index] = !(groupOpen[index] ?? isLatest(index)))}
+                title={running ? thinkingTitle(kinds) : processTitle(kinds)}
+                open={running || (groupOpen[index] ?? isLatest(index))}
+                expandable={!running}
+                {running}
+                onToggle={() => (groupOpen[index] = !(groupOpen[index] ?? isLatest(index)))}
               >
                 {#snippet children()}
                   <div class="group-rows">
                     {#each turn.steps as step}
-                      {@render stepRows(step, false)}
-                    {/each}
-                    {#each turn.steps as step}
-                      {#if answer !== undefined && step !== answer && step.text !== ""}
-                        <Markdown text={step.text} />
-                      {/if}
+                      {@render stepRows(step, running, answer)}
                     {/each}
                   </div>
                 {/snippet}
               </DisclosureRow>
             </div>
+          {:else}
+            {#each turn.steps as step}
+              {#each textsOf(step) as text}
+                <Markdown {text} />
+              {/each}
+            {/each}
           {/if}
-          {#each repliesOf(turn) as reply}
-            <Markdown text={reply.text} />
-          {/each}
+          {#if answer !== undefined}
+            {#each textsOf(answer) as text}
+              <Markdown {text} />
+            {/each}
+          {/if}
+          {#if running}
+            <RunningStatus startTime={turn.user?.time ?? null} />
+          {/if}
         {:else}
-          {#each repliesOf(turn) as step}
-            <Markdown text={step.text} />
+          {#each repliesOf(turn) as reply}
+            {#each textsOf(reply) as text}
+              <Markdown {text} />
+            {/each}
           {/each}
+          {#if repliesOf(turn).every((reply) => textsOf(reply).length === 0)}
+            <p class="no-body">本轮没有正文</p>
+          {/if}
         {/if}
         {#if !running}
           {@const last = turn.steps.at(-1)}
@@ -475,6 +526,14 @@
     font-size: var(--dsh-content-font-size, 14px);
     line-height: calc(24px + var(--dsh-content-font-delta, 0px));
     color: var(--dsw-alias-label-primary);
+  }
+
+  /* 折叠态没有可显示的正文时（例如模型把回答全写进思考、而思考视图被关掉）给一句说明。 */
+  .no-body {
+    margin: 0;
+    color: var(--dsw-alias-label-tertiary);
+    font-size: var(--dsh-content-font-size, 14px);
+    line-height: calc(24px + var(--dsh-content-font-delta, 0px));
   }
 
   /* footer 尾部的时间：与 dsh `timeEnd` 同档，比次要字号再小 1px。 */

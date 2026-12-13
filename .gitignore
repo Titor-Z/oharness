@@ -1,5 +1,6 @@
-# 私有文件：进度看板与开发规范，不上传 GitHub
-AGENTS.md
+# 私有文件：进度看板与开发规范，不上传 GitHub（只忽略仓库根的那一份，
+# 否则大小写不敏感的 macOS 会把 docs/spec/agents.md 一起忽略掉）
+/AGENTS.md
 
 # Rust
 /target/

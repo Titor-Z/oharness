@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "@/lib/ui/icons/Icon.svelte";
-  import { settings } from "@/lib/settings/settings.svelte.ts";
+  import { saveSettings, settings } from "@/lib/settings/settings.svelte.ts";
   import { presets } from "@/lib/settings/presets.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
   import { workspaces } from "@/lib/conversation/workspaces.svelte.ts";
@@ -10,6 +10,7 @@
   import Hud from "@/lib/blocks/Hud.svelte";
   import Transcript from "@/lib/blocks/Transcript.svelte";
   import WorkspaceMenu from "@/lib/blocks/WorkspaceMenu.svelte";
+  import AgentMenu from "@/lib/blocks/AgentMenu.svelte";
   import DirectoryDialog from "@/lib/ui/modal/DirectoryDialog.svelte";
   import { conversation } from "@/lib/conversation/conversation.svelte.ts";
   import type { AttachmentRef } from "@/lib/api/attachmentsClient";
@@ -31,6 +32,8 @@
 
   /** 工区下拉与目录浏览器是否展开。 */
   let workspaceOpen = $state(false);
+  /** 智能体下拉是否展开。 */
+  let agentOpen = $state(false);
   let pickerOpen = $state(false);
 
   /** 当前会话摘要；新建但未发消息的会话在 `pending` 里。 */
@@ -107,7 +110,7 @@
     await chooseWorkspace(path);
   }
 
-  /** 当前会话的预设 id；没有会话时用「新任务默认」。 */
+  /** 当前会话的智能体 id；没有会话时用「新任务默认」。 */
   const presetId = $derived.by(() => {
     const row =
       sessions.pending ??
@@ -117,7 +120,25 @@
     return id === "" ? settings.defaultPreset : id;
   });
 
-  /** 输入框上方模式 chip 的文案跟随会话绑定的预设。 */
+  /**
+   * 选智能体：有会话改会话，没会话改「新任务默认」。
+   * @param id 智能体 id。
+   */
+  async function chooseAgent(id: string): Promise<void> {
+    agentOpen = false;
+    const row =
+      sessions.pending ??
+      sessions.active.find((item) => item.id === sessions.currentId) ??
+      sessions.archived.find((item) => item.id === sessions.currentId);
+    if (row === undefined) {
+      settings.defaultPreset = id;
+      saveSettings();
+      return;
+    }
+    await sessions.switchPreset(row.id, id);
+  }
+
+  /** 输入框上方链接行里的智能体名：跟随会话绑定的智能体。 */
   const presetName = $derived(presets.find(presetId)?.name ?? "标准模式");
 
   /** 悬浮输入区根元素；用于量它的高度，给转录区留出等高的底部空白。 */
@@ -165,9 +186,9 @@
     <div class="title-row">
       {#if conversation.messages.length > 0}
         <span class="crumb-current">{title}</span>
-        <span class="preset-label">
-          <Icon glyph="agent-preset-outline" size={14} />
-          {presetName}
+        <span class="preset-label" title="当前智能体">
+          <Icon glyph={presetId === "plan" ? "plan-outline" : "agent-preset-outline"} size={14} />
+          智能体 · {presetName}
         </span>
       {/if}
       <span class="flex-1"></span>
@@ -236,14 +257,23 @@
               />
             {/if}
           </span>
-          <button
-            type="button"
-            class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
-          >
-            <Icon glyph="sliders-two-outline" size={16} />
-            {presetName}
-            <Icon glyph="chevron-down-outline" size={12} />
-          </button>
+          <span class="relative">
+            <button
+              type="button"
+              class="flex h-7 items-center gap-1 rounded-sm px-2 text-[13px]/[20px] font-medium text-ink hover:bg-hover"
+              data-agent-anchor
+              aria-haspopup="listbox"
+              aria-expanded={agentOpen}
+              onclick={() => (agentOpen = !agentOpen)}
+            >
+              <Icon glyph="sliders-two-outline" size={16} />
+              {presetName}
+              <Icon glyph="chevron-down-outline" size={12} />
+            </button>
+            {#if agentOpen}
+              <AgentMenu current={presetId} onPick={chooseAgent} onClose={() => (agentOpen = false)} />
+            {/if}
+          </span>
         </div>
 
         <ComposerCard

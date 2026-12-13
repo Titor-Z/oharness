@@ -3,7 +3,6 @@
 //! 格式遵循 Agent Skills 规范：目录内 `SKILL.md`，frontmatter 取 `name` / `description` /
 //! `disable-model-invocation`。含 `SKILL.md` 的目录即技能根，不再向下递归。
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -55,6 +54,16 @@ pub struct SkillEntry {
     pub digest: String,
     /// 是否暴露给模型（`disable-model-invocation: true` 时只对用户开放）。
     pub model_invocable: bool,
+    /// 接入点，如检索后端地址；空表示不需要网络。
+    pub endpoint: String,
+    /// 鉴权用的环境变量名，写成 `$NAME`；只保存引用，不解析值。
+    pub auth: String,
+    /// 本技能激活时允许的工具（只能收窄预设，不能放宽）。
+    pub tools: Vec<String>,
+    /// 本技能需要调用的权限表条目 id。
+    pub allow: Vec<String>,
+    /// 随技能分发的脚本相对路径。
+    pub scripts: Vec<String>,
     /// 最近修改时间（epoch 秒），供界面排序。
     pub updated_at: u64,
 }
@@ -197,6 +206,23 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// 按 Agent Skills 规范校验技能名。
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 {
+        return Err(format!("技能名长度必须在 1~64 之间：{name}"));
+    }
+    if !name
+        .chars()
+        .all(|item| item.is_ascii_lowercase() || item.is_ascii_digit() || item == '-')
+    {
+        return Err(format!("技能名只能用小写字母、数字与连字符：{name}"));
+    }
+    if name.starts_with('-') || name.ends_with('-') || name.contains("--") {
+        return Err(format!("技能名不能以连字符开头结尾或有连续连字符：{name}"));
+    }
+    Ok(())
+}
+
 /// 读一个技能目录。
 fn read_skill(
     directory: &Path,
@@ -207,23 +233,45 @@ fn read_skill(
     let file = directory.join("SKILL.md");
     let text = std::fs::read_to_string(&file)
         .map_err(|error| format!("读失败（{}）：{error}", file.display()))?;
-    let (front, _body) = split_frontmatter(&text);
+    let doc =
+        super::frontmatter::split(&text).map_err(|error| format!("{}：{error}", file.display()))?;
+    let fields = &doc.fields;
     let fallback = directory
         .file_name()
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_default();
-    let name = match front.get("name") {
-        Some(value) if !value.is_empty() => value.clone(),
+    let name = match fields.get("name").and_then(super::frontmatter::text) {
+        Some(value) if !value.is_empty() => value,
         _ => fallback,
     };
     if let Err(reason) = validate_name(&name) {
         return Err(format!("{}：{reason}", file.display()));
     }
-    let description = front.get("description").cloned().unwrap_or_default();
-    let model_invocable = front
+    let description = fields
+        .get("description")
+        .and_then(super::frontmatter::text)
+        .unwrap_or_default();
+    let model_invocable = fields
         .get("disable-model-invocation")
+        .and_then(super::frontmatter::text)
         .map(|value| value != "true")
         .unwrap_or(true);
+    let endpoint = fields
+        .get("endpoint")
+        .and_then(super::frontmatter::text)
+        .unwrap_or_default();
+    let auth = fields
+        .get("auth")
+        .and_then(super::frontmatter::text)
+        .unwrap_or_default();
+    let allow = fields
+        .get("allow")
+        .map(super::frontmatter::list)
+        .unwrap_or_default();
+    let scripts = fields
+        .get("scripts")
+        .map(super::frontmatter::list)
+        .unwrap_or_default();
     let updated_at = std::fs::metadata(&file)
         .and_then(|meta| meta.modified())
         .ok()
@@ -243,64 +291,16 @@ fn read_skill(
         disabled: disabled.iter().any(|item| item == &name),
         digest,
         model_invocable,
+        tools: fields
+            .get("tools")
+            .map(super::frontmatter::list)
+            .unwrap_or_default(),
+        endpoint,
+        auth,
+        allow,
+        scripts,
         updated_at,
     })
-}
-
-/// 按 Agent Skills 规范校验技能名。
-fn validate_name(name: &str) -> Result<(), String> {
-    if name.is_empty() || name.len() > 64 {
-        return Err(format!("技能名长度必须在 1~64 之间：{name}"));
-    }
-    if !name
-        .chars()
-        .all(|item| item.is_ascii_lowercase() || item.is_ascii_digit() || item == '-')
-    {
-        return Err(format!("技能名只能用小写字母、数字与连字符：{name}"));
-    }
-    if name.starts_with('-') || name.ends_with('-') || name.contains("--") {
-        return Err(format!("技能名不能以连字符开头结尾或有连续连字符：{name}"));
-    }
-    Ok(())
-}
-
-/// 拆 frontmatter 与正文；没有 frontmatter 时返回空表与原文。
-fn split_frontmatter(text: &str) -> (BTreeMap<String, String>, &str) {
-    let trimmed = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if !trimmed.starts_with("---") {
-        return (BTreeMap::new(), trimmed);
-    }
-    let rest = &trimmed[3..];
-    let rest = rest.strip_prefix('\r').unwrap_or(rest);
-    let rest = rest.strip_prefix('\n').unwrap_or(rest);
-    let end = match rest.find("\n---") {
-        Some(value) => value,
-        None => return (BTreeMap::new(), trimmed),
-    };
-    let head = &rest[..end];
-    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
-    let mut map = BTreeMap::new();
-    for line in head.lines() {
-        let (key, value) = match line.split_once(':') {
-            Some((key, value)) => (key.trim(), value.trim()),
-            None => continue,
-        };
-        if key.is_empty() {
-            continue;
-        }
-        map.insert(key.to_string(), unquote(value));
-    }
-    (map, body)
-}
-
-/// 去掉 YAML 里的成对引号。
-fn unquote(value: &str) -> String {
-    for quote in ['"', '\''] {
-        if value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote) {
-            return value[1..value.len() - 1].to_string();
-        }
-    }
-    value.to_string()
 }
 
 /// 读启停状态文件；坏文件按「没有停用」处理。
@@ -353,6 +353,8 @@ pub fn body(home: &Path, name: &str) -> Result<String, String> {
     let entry = find(home, name).ok_or_else(|| format!("技能不存在：{name}"))?;
     let text = std::fs::read_to_string(&entry.path)
         .map_err(|error| format!("读失败（{}）：{error}", entry.path))?;
-    let (_, body) = split_frontmatter(&text);
-    Ok(body.to_string())
+    let body = super::frontmatter::split(&text)
+        .map_err(|error| format!("{}：{error}", entry.path))?
+        .body;
+    Ok(body)
 }

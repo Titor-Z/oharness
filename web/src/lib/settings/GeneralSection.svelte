@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import Select from "@/lib/ui/select/Select.svelte";
+  import Switch from "@/lib/ui/switch/Switch.svelte";
   import type { IconGlyph } from "@/lib/ui/icons/artwork.ts";
   import { onMount } from "svelte";
   import { applySettings, settings, type ThemePreference } from "./settings.svelte.ts";
@@ -360,6 +361,21 @@
       value={settings.transcript}
       options={TRANSCRIPTS}
       onchange={(id) => (settings.transcript = id as typeof settings.transcript)}
+    />
+  </div>
+
+  <div class="row">
+    <div class="row-text">
+      <div class="row-title">显示思考</div>
+      <div class="row-desc">关闭后思考过程整块不显示，回答正文不受影响</div>
+    </div>
+    <Switch
+      checked={settings.showThinking}
+      label="显示思考"
+      onChange={(next) => {
+        settings.showThinking = next;
+        applySettings();
+      }}
     />
   </div>
 

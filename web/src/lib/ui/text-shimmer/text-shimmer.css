@@ -28,6 +28,8 @@
 .sweep {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: center;
   overflow: hidden;
   color: var(--dsw-alias-label-shimmer);
   mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
@@ -35,15 +37,29 @@
   animation: dsh-row-shimmer-sweep 1.5s 0.3s steps(48, end) infinite;
 }
 
+/* 装饰副本由伪元素生成：DOM 里只有一份可读文本，取文不会再得到两遍。 */
+.sweep::after {
+  content: attr(data-shimmer-text);
+  white-space: nowrap;
+}
+
 .sweep * {
   color: inherit !important;
 }
 
 .highlight {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 100%;
   height: 100%;
   transform: translateX(100%);
   animation: dsh-row-shimmer-highlight 1.5s 0.3s steps(48, end) infinite;
+}
+
+.highlight::after {
+  content: attr(data-shimmer-text);
+  white-space: nowrap;
 }
 
 @keyframes dsh-row-shimmer-sweep {

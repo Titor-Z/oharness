@@ -41,10 +41,8 @@ pub struct AgentConfig {
     pub session_dir: PathBuf,
     /// 系统提示词配置。
     pub prompt: PromptConfig,
-    /// 工具审批规则。
+    /// 工具审批规则；由全局配置决定，不随会话变化。
     pub policy: Policy,
-    /// 规则对应的策略名；会话内切换以它为准。
-    pub policy_name: String,
     /// 预设 id。
     pub preset: String,
     /// 预设允许的工具名；空表示只挂四个内置工具。
@@ -68,8 +66,6 @@ pub struct Runtime {
     pub thinking_level: String,
     /// 当前审批规则；工具调用按它逐次判定，不缓存注册表。
     pub policy: Policy,
-    /// 规则对应的策略名，用于事件与接口；命令行自定义规则为 `custom`。
-    pub policy_name: String,
     /// 预设 id。
     pub preset: String,
     /// 预设允许的工具名；空表示四个内置工具。
@@ -153,7 +149,6 @@ impl Agent {
             provider: config.provider.clone(),
             thinking_level: config.thinking_level.clone(),
             policy: config.policy.clone(),
-            policy_name: config.policy_name.clone(),
             preset: config.preset.clone(),
             tools: config.tools.clone(),
             preset_section: config.preset_section.clone(),
@@ -174,7 +169,6 @@ impl Agent {
             provider: config.provider.clone(),
             thinking_level: config.thinking_level.clone(),
             policy: config.policy.clone(),
-            policy_name: config.policy_name.clone(),
             preset: config.preset.clone(),
             tools: config.tools.clone(),
             preset_section: config.preset_section.clone(),
@@ -210,24 +204,6 @@ impl Agent {
         self.snapshot().binding()
     }
 
-    /// 切换审批策略；与当前相同时不写事件。
-    pub fn set_policy(&self, choice: crate::config::Policy) -> Result<String, String> {
-        let mut runtime = self
-            .runtime
-            .write()
-            .map_err(|_| "会话绑定锁不可用".to_string())?;
-        if runtime.policy_name == choice.name() {
-            return Ok(runtime.policy_name.clone());
-        }
-        self.log.append(&SessionEntry::PolicyChange {
-            timestamp: now_millis(),
-            policy: choice.name().to_string(),
-        })?;
-        runtime.policy = Policy::for_choice(&choice);
-        runtime.policy_name = choice.name().to_string();
-        Ok(runtime.policy_name.clone())
-    }
-
     /// 切换预设；与当前相同时不写事件。
     ///
     /// 快照（工具名与提示词段）一并写进事件，之后改预设文件不会影响已开的会话。
@@ -239,6 +215,7 @@ impl Agent {
         preset: &str,
         tools: &[String],
         section: &str,
+        model: &str,
     ) -> Result<String, String> {
         let mut runtime = self
             .runtime
@@ -253,6 +230,7 @@ impl Agent {
             tools: tools.to_vec(),
             prompt_section: section.to_string(),
             mcp_tools: Vec::new(),
+            model: model.to_string(),
         })?;
         runtime.preset = preset.to_string();
         runtime.tools = tools.to_vec();
@@ -638,14 +616,6 @@ fn text_of(content: &[ContentBlock]) -> String {
 
 /// 从日志推导当前绑定：最后一次 `model_change` / `thinking_level_change` 优先，
 /// 其次会话头，都没有时返回 `None`。
-/// 从日志里取最后一条审批策略变更。
-pub fn policy_from(entries: &[SessionEntry]) -> Option<crate::config::Policy> {
-    entries.iter().rev().find_map(|entry| match entry {
-        SessionEntry::PolicyChange { policy, .. } => crate::config::Policy::by_name(policy),
-        _ => None,
-    })
-}
-
 /// 本次请求的系统提示词分段：预设段非空时追加在规则之后。
 fn system_sections(config: &AgentConfig, runtime: &Runtime) -> crate::prompt::PromptSections {
     let mut sections = build_sections(&config.prompt);
@@ -693,6 +663,7 @@ pub fn preset_from(
     Vec<String>,
     String,
     Vec<crate::capabilities::mcp::ToolSchema>,
+    String,
 )> {
     entries.iter().rev().find_map(|entry| match entry {
         SessionEntry::PresetChange {
@@ -700,12 +671,14 @@ pub fn preset_from(
             tools,
             prompt_section,
             mcp_tools,
+            model,
             ..
         } => Some((
             preset.clone(),
             tools.clone(),
             prompt_section.clone(),
             mcp_tools.clone(),
+            model.clone(),
         )),
         _ => None,
     })
@@ -751,7 +724,6 @@ pub fn binding_from(entries: &[SessionEntry]) -> Option<Binding> {
                 }
             }
             SessionEntry::Message { .. } => {}
-            SessionEntry::PolicyChange { .. } => {}
             SessionEntry::Command { .. } => {}
             SessionEntry::Compaction { .. } => {}
             SessionEntry::Session { .. } => {}

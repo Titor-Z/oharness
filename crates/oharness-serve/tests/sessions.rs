@@ -95,7 +95,7 @@ fn session_lifecycle() {
 
     let sessions = sessions_api::global().expect("初始化");
     let created = sessions
-        .create(None, None, Some(&cwd.to_string_lossy()), None, None, None)
+        .create(None, None, Some(&cwd.to_string_lossy()), None, None)
         .expect("新建会话");
     let id = created["id"].as_str().expect("会话 id").to_string();
     assert_eq!(created["messageCount"], 0);

@@ -1,6 +1,0 @@
-id = "standard"
-name = "标准模式"
-description = "读写工作区、执行命令，适合大多数任务。"
-tools = ["read", "bash", "edit", "write"]
-policy = "workspace-write"
-promptSection = ""

@@ -5,6 +5,12 @@ import { StreamBuffer } from "@/lib/conversation/streamBuffer";
 import type { AttachmentRef } from "@/lib/api/attachmentsClient";
 import { emptyStats, foldSessionStats, type SessionStats } from "@/lib/conversation/sessionStats";
 
+/** 助手一步里的一个内容块，顺序与模型产出一致。 */
+export type StepBlock =
+  | { kind: "thinking"; text: string }
+  | { kind: "text"; text: string }
+  | { kind: "toolCall"; call: TurnToolCall };
+
 /** 一条消息：用户输入、模型的一步输出，或一次压缩留痕。 */
 export interface TurnMessage {
   /** 角色。`compaction` 是本地操作留痕，不进模型请求。 */
@@ -15,6 +21,8 @@ export interface TurnMessage {
   thinking: string;
   /** 该步的工具调用，顺序与模型产出顺序一致。 */
   toolCalls: TurnToolCall[];
+  /** 该步的内容块，按产出顺序交错；渲染以它为准。 */
+  blocks: StepBlock[];
   /** 生成该消息的本地时间（epoch ms），用于消息 footer 的时钟。 */
   time: number;
   /** 本轮耗时（ms），只写在末步；流式期间与用户消息为 null。 */
@@ -118,6 +126,7 @@ export class ConversationStore {
       time,
       thinking: "",
       toolCalls: [],
+      blocks: [],
       durationMs: null,
       usage: null,
       cancelled: false,
@@ -134,15 +143,33 @@ export class ConversationStore {
     // 增量按帧合并后再写状态，否则每个 token 都会让整段 Markdown 重解析。
     const text_ = new StreamBuffer((delta) => this.append(delta));
     const reasoning = new StreamBuffer((delta) => this.appendThinking(delta));
+    // 两个缓冲各自排队，跨类型时必须先写出前一类，否则块序会颠倒：
+    // 工具事件是同步处理的，思考与正文还在帧队列里等下一帧。
+    const flushThinking = (): void => reasoning.flush();
+    const flushAll = (): void => {
+      flushThinking();
+      text_.flush();
+    };
 
     await this.client.send(text, this.sessionId, {
-      onDelta: (delta) => text_.push(delta),
-      onReasoning: (delta) => reasoning.push(delta),
-      onToolStart: (call) => this.startTool(call),
-      onToolEnd: (call) => this.endTool(call),
-      onDone: (result) => {
+      onDelta: (delta) => {
+        flushThinking();
+        text_.push(delta);
+      },
+      onReasoning: (delta) => {
         text_.flush();
-        reasoning.flush();
+        reasoning.push(delta);
+      },
+      onToolStart: (call) => {
+        flushAll();
+        this.startTool(call);
+      },
+      onToolEnd: (call) => {
+        flushAll();
+        this.endTool(call);
+      },
+      onDone: (result) => {
+        flushAll();
         this.lastDone = result;
         this.pending = {
           input: result.inputTokens,
@@ -178,7 +205,7 @@ export class ConversationStore {
     if (!this.streaming) return;
     this.client.abort();
     void this.client.cancel();
-    // 一步都没开始时先补一个空气泡，`finish` 会把占位文案写进去，界面上才看得到「已中断」。
+    // 一步都没开始时先补一个空气泡，过程壳才有地方显示「已中断」。
     if (this.messages.at(-1)?.role === "user") this.step();
     this.finish(true);
   }
@@ -212,6 +239,7 @@ export class ConversationStore {
         isError: call.isError,
         running: false,
       })),
+      blocks: blocksOf(message),
       time: message.time,
       durationMs: null,
       usage: message.usage ?? null,
@@ -234,26 +262,37 @@ export class ConversationStore {
         : { used: lastAssistant.usage.input, system: 0, tools: 0, messages: 0 });
   }
 
-  /** 把正文增量拼到当前步上。 */
+  /** 把正文增量拼到当前步上；块序列里连续的同类型合并。 */
   private append(delta: string): void {
-    this.step()!.text += delta;
+    const step = this.step()!;
+    step.text += delta;
+    const tail = step.blocks.at(-1);
+    if (tail !== undefined && tail.kind === "text") tail.text += delta;
+    else step.blocks.push({ kind: "text", text: delta });
   }
 
-  /** 把思考增量拼到当前步上。 */
+  /** 把思考增量拼到当前步上；块序列里连续的同类型合并。 */
   private appendThinking(delta: string): void {
-    this.step()!.thinking += delta;
+    const step = this.step()!;
+    step.thinking += delta;
+    const tail = step.blocks.at(-1);
+    if (tail !== undefined && tail.kind === "thinking") tail.text += delta;
+    else step.blocks.push({ kind: "thinking", text: delta });
   }
 
   /** 记下一个工具调用的开始。 */
   private startTool(call: { id: string; name: string; arguments: string }): void {
-    this.step()!.toolCalls.push({
+    const step = this.step()!;
+    const item: TurnToolCall = {
       id: call.id,
       name: call.name,
       arguments: call.arguments,
       output: "",
       isError: false,
       running: true,
-    });
+    };
+    step.toolCalls.push(item);
+    step.blocks.push({ kind: "toolCall", call: item });
   }
 
   /** 补上一个工具调用的结果。 */
@@ -279,6 +318,7 @@ export class ConversationStore {
       text: "",
       thinking: "",
       toolCalls: [],
+      blocks: [],
       time: Date.now(),
       durationMs: null,
       usage: null,
@@ -297,6 +337,9 @@ export class ConversationStore {
     this.streaming = false;
     // dsh 把耗时钳到至少 1 秒（TurnProcessNodeView 的 Math.max(1000, …)）。
     this.lastDurationMs = this.startedAt === 0 ? null : Math.max(1000, Date.now() - this.startedAt);
+    // 空步骤只可能来自「工具结束后没有任何正文」的尾巴，留着会被当成一轮的最终回答；
+    // 用户主动中断时 `stop()` 特意补的那条要留下，过程壳才有地方显示「已中断」。
+    if (!cancelled) this.dropEmptyTail();
     const last = this.messages.at(-1);
     if (last !== undefined && last.role === "assistant") {
       last.durationMs = this.lastDurationMs;
@@ -316,14 +359,62 @@ export class ConversationStore {
       }
       last.cancelled = cancelled;
     }
-    if (last !== undefined && last.role === "assistant" && last.text === "") {
-      last.text = cancelled
-        ? "（已中断）"
-        : this.lastError === null
-          ? "（没有返回内容）"
-          : "（本轮失败）";
-    }
   }
+
+  /** 丢掉末尾那条没有任何内容块的助手消息。 */
+  private dropEmptyTail(): void {
+    const last = this.messages.at(-1);
+    if (last === undefined || last.role !== "assistant") return;
+    if (last.blocks.length > 0 || last.text !== "" || last.toolCalls.length > 0) return;
+    this.messages.pop();
+  }
+}
+
+/**
+ * 回放消息的块序列：优先用服务端给的有序 `blocks`，旧接口缺少时按字段合成。
+ * @param message 服务端回放的一条消息。
+ */
+function blocksOf(message: HistoryMessage): StepBlock[] {
+  if (message.blocks !== undefined && message.blocks.length > 0) {
+    return message.blocks.map((block) => {
+      switch (block.type) {
+        case "thinking":
+          return { kind: "thinking", text: block.text };
+        case "text":
+          return { kind: "text", text: block.text };
+        case "toolCall":
+          return {
+            kind: "toolCall",
+            call: {
+              id: block.id,
+              name: block.name,
+              arguments: block.arguments,
+              output: block.output,
+              isError: block.isError,
+              running: false,
+            },
+          };
+      }
+    });
+  }
+  const out: StepBlock[] = [];
+  const thinking = message.thinking ?? "";
+  if (thinking !== "") out.push({ kind: "thinking", text: thinking });
+  if (message.text !== "") out.push({ kind: "text", text: message.text });
+  for (const call of message.toolCalls ?? []) {
+    out.push({
+      kind: "toolCall",
+      call: {
+        id: call.id,
+        name: call.name,
+        arguments: call.arguments,
+        output: call.output,
+        isError: call.isError,
+        running: false,
+      },
+    });
+  }
+  return out;
 }
 
 /** 全局单例：一个窗口一个会话。 */

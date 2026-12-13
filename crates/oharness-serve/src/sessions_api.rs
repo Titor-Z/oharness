@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use serde_json::{Value, json};
 
-use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, policy_from, preset_from};
+use oharness_core::agent::{Agent, AgentConfig, Runtime, binding_from, preset_from};
 use oharness_core::capabilities::presets;
 use oharness_core::config::Config;
 use oharness_core::config::Policy as PolicyChoice;
@@ -173,8 +173,10 @@ pub fn global() -> Result<&'static Sessions, String> {
 
 /// 会话的预设快照：工具白名单 + 提示词段。
 struct PresetSetup {
-    /// 预设 id。
+    /// 智能体 id。
     id: String,
+    /// 智能体指定的模型：`provider/model` 或 `provider/model#level`；`None` 跟随会话。
+    model: Option<String>,
     /// 允许的工具名。
     tools: Vec<String>,
     /// 追加的提示词段。
@@ -196,16 +198,11 @@ impl Sessions {
         model: Option<&str>,
         cwd: Option<&str>,
         thinking_level: Option<&str>,
-        policy: Option<&str>,
         preset: Option<&str>,
     ) -> Result<Value, String> {
         let config = Config::load()?;
-        let choice = match policy {
-            Some(name) => {
-                PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?
-            }
-            None => config.agent.policy,
-        };
+        // 目录权限是全局的：会话不再单独持有策略。
+        let choice = config.agent.policy;
         let cwd = match cwd {
             Some(value) if !value.trim().is_empty() => PathBuf::from(value),
             _ => std::env::current_dir().map_err(|error| format!("取当前目录失败：{error}"))?,
@@ -247,23 +244,23 @@ impl Sessions {
 
         let session_dir = sessions::prepare(&self.root, &cwd)?;
         let preset = self.preset_setup(preset, &cwd)?;
+        // 智能体指定了 model 就覆盖会话绑定；`default` 与缺省都跟随用户选择。
+        if let Some(model) = &preset.model {
+            binding = self.binding_for_preset(&config, model, &binding)?;
+        }
         let agent_config =
             self.agent_config(&config, &binding, choice, &preset, &cwd, &session_dir)?;
         let agent = Agent::create(agent_config)?;
-        // 会话级策略落进日志：重开、回放、换界面都读得到（同值也要记一条，否则回读为空）。
+        // 预设快照落进日志：之后改预设文件不影响已开的会话。
         let path = agent.log_path().to_path_buf();
         let log = SessionLog::open(&path);
-        log.append(&SessionEntry::PolicyChange {
-            timestamp: oharness_core::event::now_millis(),
-            policy: choice.name().to_string(),
-        })?;
-        // 预设快照同样落进日志：之后改预设文件不影响已开的会话。
         log.append(&SessionEntry::PresetChange {
             timestamp: oharness_core::event::now_millis(),
             preset: preset.id.clone(),
             tools: preset.tools.clone(),
             prompt_section: preset.section.clone(),
             mcp_tools: preset.mcp_tools.clone(),
+            model: preset.model.clone().unwrap_or_default(),
         })?;
         self.register(agent, &path);
         self.refresh(&path);
@@ -448,6 +445,40 @@ impl Sessions {
         }))
     }
 
+    /// 切换智能体（预设）；从下一轮生效，工具与提示词段快照写进日志。
+    /// @param id 会话 id。
+    /// @param preset 目标预设 id。
+    pub fn switch_preset(&self, id: &str, preset: &str) -> Result<Value, String> {
+        let state = self.ensure(id)?;
+        let setup = self.preset_setup(Some(preset), Path::new(""))?;
+        if let Some(model) = &setup.model {
+            let config = Config::load()?;
+            let current = state
+                .runtime
+                .read()
+                .map(|runtime| runtime.binding())
+                .unwrap_or_else(|_| Binding {
+                    provider: String::new(),
+                    model: String::new(),
+                    thinking_level: default_level(),
+                });
+            let binding = self.binding_for_preset(&config, model, &current)?;
+            let provider_config = self.provider_config(&config, &binding)?;
+            self.apply_model(&state, provider_config)?;
+        }
+        let agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
+        agent.set_preset(
+            &setup.id,
+            &setup.tools,
+            &setup.section,
+            setup.model.as_deref().unwrap_or_default(),
+        )?;
+        drop(agent);
+        let path = state.log.path().to_path_buf();
+        self.refresh(&path);
+        self.describe(&path)
+    }
+
     /// 切换模型；从下一次请求生效。
     pub fn switch_model(&self, id: &str, provider: &str, model_id: &str) -> Result<Value, String> {
         let state = self.ensure(id)?;
@@ -515,20 +546,21 @@ impl Sessions {
         Ok(result)
     }
 
-    /// 切换审批策略；从下一轮生效并写入会话日志。
-    pub fn switch_policy(&self, id: &str, name: &str) -> Result<Value, String> {
-        let choice = PolicyChoice::by_name(name).ok_or_else(|| format!("未知审批策略：{name}"))?;
-        let state = self.ensure(id)?;
-        let agent = state.turn.lock().map_err(|_| "会话锁不可用".to_string())?;
-        agent.set_policy(choice)?;
-        drop(agent);
-        let path = state.log.path().to_path_buf();
-        self.refresh(&path);
-        let mut meta = self.describe(&path)?;
-        if let Some(map) = meta.as_object_mut() {
-            map.insert("policy".to_string(), json!(name));
+    /// 把全局目录权限推到所有已打开的会话（不写会话事件）。
+    /// @param choice 新的策略档位。
+    pub fn apply_policy(&self, choice: PolicyChoice) -> Result<(), String> {
+        let states: Vec<Arc<State>> = match self.states.lock() {
+            Ok(guard) => guard.values().map(Arc::clone).collect(),
+            Err(_) => return Err("会话注册表不可用".to_string()),
+        };
+        for state in states {
+            let mut runtime = state
+                .runtime
+                .write()
+                .map_err(|_| "会话绑定锁不可用".to_string())?;
+            runtime.policy = Policy::for_choice(&choice);
         }
-        Ok(meta)
+        Ok(())
     }
 
     /// 跑一轮。`id` 为空时新建一个会话再跑。
@@ -541,7 +573,7 @@ impl Sessions {
         let id = match id {
             Some(value) if !value.trim().is_empty() => value.to_string(),
             _ => {
-                let created = self.create(None, None, None, None, None, None)?;
+                let created = self.create(None, None, None, None, None)?;
                 created
                     .get("id")
                     .and_then(Value::as_str)
@@ -618,16 +650,18 @@ impl Sessions {
             self.root
                 .join(if key.is_empty() { "default" } else { &key })
         });
-        let choice = policy_from(&entries).unwrap_or(config.agent.policy);
+        let choice = config.agent.policy;
         let preset = match preset_from(&entries) {
-            Some((id, tools, section, mcp_tools)) => PresetSetup {
+            Some((id, tools, section, mcp_tools, model)) => PresetSetup {
                 id,
+                model: Some(model).filter(|value| !value.is_empty()),
                 tools,
                 section,
                 mcp_tools,
             },
             None => PresetSetup {
                 id: String::new(),
+                model: None,
                 tools: Vec::new(),
                 section: String::new(),
                 mcp_tools: Vec::new(),
@@ -754,7 +788,6 @@ impl Sessions {
                 include_docs: !docs_root.is_empty(),
             },
             policy,
-            policy_name: choice.name().to_string(),
             preset: preset.id.clone(),
             tools: preset.tools.clone(),
             preset_section: preset.section.clone(),
@@ -817,6 +850,7 @@ impl Sessions {
         mcp_tools.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(PresetSetup {
             id: entry.id.clone(),
+            model: entry.model.clone(),
             tools,
             section: entry.prompt_section.clone(),
             mcp_tools,
@@ -840,6 +874,43 @@ impl Sessions {
         {
             eprintln!("会话索引更新失败：{error}");
         }
+    }
+
+    /// 把智能体的 `provider/model[#level]` 解析成绑定；`default` 或空表示跟随当前。
+    /// @param config 当前配置。
+    /// @param model 智能体声明的模型串。
+    /// @param current 当前绑定，作为思考档与缺省项的来源。
+    fn binding_for_preset(
+        &self,
+        config: &Config,
+        model: &str,
+        current: &Binding,
+    ) -> Result<Binding, String> {
+        let wanted = model.trim();
+        if wanted.is_empty() || wanted == "default" {
+            return Ok(current.clone());
+        }
+        let (target, level) = match wanted.rsplit_once('#') {
+            Some((target, level)) if !level.is_empty() => {
+                (target.to_string(), Some(level.to_string()))
+            }
+            _ => (wanted.to_string(), None),
+        };
+        let (provider, model_id) = target
+            .split_once('/')
+            .ok_or_else(|| format!("智能体 model 必须写成 provider/model：{wanted}"))?;
+        let table = model::provider_table(config)?;
+        let provider_entry = table
+            .get(provider)
+            .ok_or_else(|| format!("智能体引用了未配置的供应商：{provider}"))?;
+        if !provider_entry.models.iter().any(|item| item.id == model_id) {
+            return Err(format!("智能体引用了未知模型：{provider}/{model_id}"));
+        }
+        Ok(Binding {
+            provider: provider.to_string(),
+            model: model_id.to_string(),
+            thinking_level: level.unwrap_or_else(|| current.thinking_level.clone()),
+        })
     }
 
     /// 从一份日志生成摘要。
@@ -993,6 +1064,7 @@ fn history(entries: &[SessionEntry]) -> Value {
                 "time": time,
                 "thinking": collect_thinking(content),
                 "toolCalls": tool_calls_of(content, &results, time),
+                "blocks": blocks_of(content, &results, time),
                 "usage": {
                     "input": usage.input + usage.cache_read,
                     "cached": usage.cache_read,
@@ -1058,26 +1130,59 @@ fn tool_calls_of(
                 id,
                 name,
                 arguments,
-            } => {
-                let (output, is_error, call_time, result_time) = results
-                    .get(id)
-                    .map(|(text, error, call_time, result_time)| {
-                        (text.clone(), *error, *call_time, Some(*result_time))
-                    })
-                    .unwrap_or_default();
-                // 旧日志没有落分派时刻，用承载这次调用的助手消息时刻代替。
-                let call_time = call_time.or(Some(dispatched_at));
-                Some(json!({
-                    "id": id,
-                    "name": name,
-                    "arguments": arguments.to_string(),
-                    "output": output,
-                    "isError": is_error,
-                    "callTime": call_time,
-                    "resultTime": result_time,
-                }))
-            }
+            } => Some(tool_call_json(id, name, arguments, results, dispatched_at)),
             _ => None,
+        })
+        .collect()
+}
+
+/// 一次工具调用的 JSON，结果按 id 挂回。
+fn tool_call_json(
+    id: &str,
+    name: &str,
+    arguments: &Value,
+    results: &HashMap<String, (String, bool, Option<u64>, u64)>,
+    dispatched_at: u64,
+) -> Value {
+    let (output, is_error, call_time, result_time) = results
+        .get(id)
+        .map(|(text, error, call_time, result_time)| {
+            (text.clone(), *error, *call_time, Some(*result_time))
+        })
+        .unwrap_or_default();
+    // 旧日志没有落分派时刻，用承载这次调用的助手消息时刻代替。
+    let call_time = call_time.or(Some(dispatched_at));
+    json!({
+        "id": id,
+        "name": name,
+        "arguments": arguments.to_string(),
+        "output": output,
+        "isError": is_error,
+        "callTime": call_time,
+        "resultTime": result_time,
+    })
+}
+
+/// 助手消息的内容块，保持模型产出的原始顺序。
+fn blocks_of(
+    content: &[ContentBlock],
+    results: &HashMap<String, (String, bool, Option<u64>, u64)>,
+    dispatched_at: u64,
+) -> Vec<Value> {
+    content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Thinking { thinking } => json!({ "type": "thinking", "text": thinking }),
+            ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+            } => {
+                let mut call = tool_call_json(id, name, arguments, results, dispatched_at);
+                call["type"] = json!("toolCall");
+                call
+            }
         })
         .collect()
 }

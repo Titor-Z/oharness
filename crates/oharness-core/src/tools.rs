@@ -61,7 +61,8 @@ pub fn assemble_tools(names: &[&str], extra: &[ToolDefinition]) -> Vec<ToolDefin
 
 /// skill 工具：按名字加载一个技能的正文。
 ///
-/// 只在预设显式允许时才装配，因此不影响 standard 预设的 parity 基线。
+/// 只在预设显式允许时才装配；`standard` 现在也允许它（技能是模型可自加载的一维），
+/// 因此 parity 基线的四工具装配只在「快照为空的老会话」上成立。
 pub fn skill_tool() -> ToolDefinition {
     ToolDefinition {
         name: "skill".to_string(),
