@@ -95,4 +95,14 @@ export class AttachmentsClient {
     if (!response.ok) throw new Error(`读取附件失败（${response.status}）`);
     return response.text();
   }
+
+  /**
+   * 删除一份已上传的附件：连服务端那份字节一起删，不让附件目录白长。
+   * @param id 内容摘要。
+   * @param name 文件名。
+   */
+  public async remove(id: string, name: string): Promise<void> {
+    const response = await fetch(this.url(id, name), { method: "DELETE" });
+    if (!response.ok) throw new Error(`删除附件失败（${response.status}）`);
+  }
 }

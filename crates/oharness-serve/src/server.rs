@@ -411,6 +411,11 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
                 }
             }
         }
+        ("DELETE", "/api/attachments") => {
+            let id = query_value(&request.query, "id").unwrap_or_default();
+            let name = query_value(&request.query, "name").unwrap_or_else(|| "file".to_string());
+            reply(&mut stream, &cors, attachments_api::delete(&id, &name))
+        }
         ("POST", "/api/turn/cancel") => {
             sessions_api::cancel_turn();
             reply(&mut stream, &cors, Ok(json!({"cancelled": true})))

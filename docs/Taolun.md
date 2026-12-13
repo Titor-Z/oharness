@@ -577,3 +577,12 @@
 - 实现二（形态）：`FilePreview` 不再用 `Modal`，改成 dsh `ImageLightbox` 的结构与数值：`.backdrop`（`fixed inset-0 z-1000`）、`.stage`（绝对定位铺满 + `padding: 40px` + 居中）、`.mask`（铺满 + 玻璃模糊）、`.image`（`max-width: min(100%, 1600px)`、`max-height: 100%`、`object-fit: contain`、`--dsw-radius-lg`、输入色底、`elevation-prominent`）、`.close`（右上 20/20、36px 圆、0.5px 描边、输入色底、聚焦环）。文本与不支持的类型用同一舞台上的卡片（标题 + 可滚动正文），保持与图片同一套外壳。
 - 实现三（交互）：Esc 走捕获阶段监听并 `stopPropagation`，遮罩 `mousedown` 关闭；打开时记住触发元素并把焦点交给关闭钮，关闭时还回去（拆成三个 `$effect`，避免焦点交接在关闭钮绑定后重跑导致「还给了自己」）。
 - 校验：`npx svelte-check` 0/0；CDP 实测预览根节点 `parentElement === document.body`、`.backdrop` 的 `z-index` 为 1000、遮罩铺满视口且带模糊；Esc 与遮罩按下均能关闭；文本附件为居中卡片、图片为裸图居中；设置弹窗（`SettingsModal`，非 `Modal`）Esc 仍可关闭。
+
+### 议题四十九：点 × 直接删服务端附件（TL20261213T173000）
+
+- 决定（用户）：不做延迟回收，点 × 就直接删，理由是实现更简单直接，也不会让本地附件目录无用膨胀。
+- 实现一（接口）：`attachments_api::delete(id, name)`，`DELETE /api/attachments?id=&name=`。先摘 `files/<id>/<name>` 这一个文件名；该目录空了才删对象与它的前缀目录。id 仍按 64 位十六进制校验，文件名走同一套 `safe_name`。重复删返回 `removed: false`，不当错误。
+- 实现二（共用字节）：同一份字节可以挂多个名字，所以删一个名字不影响其它名字与它们的路径；只有最后一个名字摘掉时对象才消失。原先前端想「同 id 还有别的行就整条跳过」，实测会把被删那一行的名字变成孤儿，已改为一律只删自己那一行。
+- 实现三（上传中）：点 × 先中止上传；若请求刚好在点 × 之后才落地，`.then` 里发现该行已不在草稿里，就立刻删掉服务端那份，避免孤儿。
+- 已发出去的：`attachments.reset()` 发送成功后清空草稿，不删服务端文件，历史里那句 `<attachments>` 仍然能 read。副作用要说清：X 掉之后，之前发过的同一份文件也会被一起删掉，那之后模型再 read 就会失败——× 的语义是「不留这份文件」，不是「本次不带」。
+- 校验：`cargo test -p oharness-serve` 全绿（23，新增 `delete_drops_name_then_object`）、`cargo fmt --check` 通过、`npx svelte-check` 0/0。CDP 实测：上传 `probe-del.txt` 后点 ×，`files/<摘要>` 与 `file-objects/<前两位>/<摘要>` 都消失；同名不同名共用字节时先删 `probe-a.txt`，`probe-b.txt` 仍可预览、对象仍在，删掉 `probe-b.txt` 后对象才消失；测试留下的探针文件已清理，附件目录只剩用户自己的 3 份。

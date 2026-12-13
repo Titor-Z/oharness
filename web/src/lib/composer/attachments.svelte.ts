@@ -92,6 +92,10 @@ export class AttachmentsStore {
     const item = this.items.find((row) => row.key === key);
     if (item?.previewUrl != null) URL.revokeObjectURL(item.previewUrl);
     this.items = this.items.filter((row) => row.key !== key);
+    // 已上传成功的连服务端那份字节一起删，不让附件目录只增不减。
+    // 只删自己那个文件名；同一份字节还挂在别名下时，服务端会留着对象。
+    if (item === undefined || item.id === "") return;
+    void this.client.remove(item.id, item.name).catch(() => undefined);
   }
 
   /**
@@ -148,6 +152,10 @@ export class AttachmentsStore {
         item.name = stored.name;
         item.loaded = item.bytes;
         item.total = item.bytes;
+        // 上传期间被点 × 移除的：字节已经落了盘，拾紧删掉，不留孤儿。
+        if (!this.items.some((row) => row.key === item.key)) {
+          void this.client.remove(stored.id, stored.name).catch(() => undefined);
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;

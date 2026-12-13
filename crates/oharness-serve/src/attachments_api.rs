@@ -31,15 +31,49 @@ fn root() -> PathBuf {
 /// @param id 内容摘要。
 /// @param name 文件名，用于猜 MIME。
 pub fn load(id: &str, name: &str) -> Result<(Vec<u8>, String), String> {
+    let path = object_path(&root(), id)?;
+    let bytes = fs::read(&path).map_err(|error| format!("附件不存在或读取失败：{error}"))?;
+    Ok((bytes, mime_of(name)))
+}
+
+/// 删除一条已存附件：先摘展示名，名字都摘光了再删对象。
+/// @param id 内容摘要。
+/// @param name 文件名（与上传时同名）。
+pub fn delete(id: &str, name: &str) -> Result<Value, String> {
+    delete_in(&root(), id, name)
+}
+
+/// 在指定根下删除，便于测试隔离。
+fn delete_in(root: &Path, id: &str, name: &str) -> Result<Value, String> {
+    let object = object_path(root, id)?;
+    let named = root.join("files").join(id).join(safe_name(name));
+    // 名字不存在也算删过（重复点 × 不报错）。
+    let removed = match fs::remove_file(&named) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("删除附件失败：{error}")),
+    };
+    // 同一份字节可能被多个名字共用：名字全摘完了才连对象一起删。
+    let hold = root.join("files").join(id);
+    if fs::read_dir(&hold).map(|rows| rows.count()).unwrap_or(0) == 0 {
+        let _ = fs::remove_dir(&hold);
+        let _ = fs::remove_file(&object);
+        if let Some(parent) = object.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(json!({ "id": id, "name": safe_name(name), "removed": removed }))
+}
+
+/// 内容寻址的对象路径；id 必须是 64 位十六进制。
+fn object_path(root: &Path, id: &str) -> Result<PathBuf, String> {
     if id.len() != 64 || !id.chars().all(|character| character.is_ascii_hexdigit()) {
         return Err("附件 id 非法".to_string());
     }
-    let path = root()
+    Ok(root
         .join("file-objects")
         .join(id.get(..2).unwrap_or("00"))
-        .join(id);
-    let bytes = fs::read(&path).map_err(|error| format!("附件不存在或读取失败：{error}"))?;
-    Ok((bytes, mime_of(name)))
+        .join(id))
 }
 
 /// 按扩展名猜 MIME；未知类型交给浏览器当二进制。
@@ -188,6 +222,30 @@ mod tests {
         assert!(load("../../etc/passwd", "x").is_err());
         assert_eq!(mime_of("a.PNG"), "image/png");
         assert_eq!(mime_of("a.unknown"), "application/octet-stream");
+    }
+
+    /// 删除只摘自己那个名字，名字摘完才删对象；重复删除不报错。
+    #[test]
+    fn delete_drops_name_then_object() {
+        let root = std::env::temp_dir().join(format!("oharness-attach-del-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let first = save_in(&root, "a.txt", "same".as_bytes()).expect("第一份");
+        let second = save_in(&root, "b.txt", "same".as_bytes()).expect("第二份");
+        let id = first["id"].as_str().unwrap_or_default().to_string();
+        let object = object_path(&root, &id).expect("对象路径");
+        let first_path = first["path"].as_str().unwrap_or_default().to_string();
+        let second_path = second["path"].as_str().unwrap_or_default().to_string();
+        let removed = delete_in(&root, &id, "a.txt").expect("删除第一份");
+        assert_eq!(removed["removed"], true);
+        assert!(!Path::new(&first_path).exists());
+        assert!(Path::new(&second_path).is_file());
+        assert!(object.is_file(), "还有别的名字挂着，对象要留着");
+        let again = delete_in(&root, &id, "a.txt").expect("重复删除");
+        assert_eq!(again["removed"], false);
+        delete_in(&root, &id, "b.txt").expect("删除第二份");
+        assert!(!object.exists(), "名字摘完了，对象也要删");
+        assert!(delete_in(&root, "../../etc/passwd", "x").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// 文件名去路径与非法字符；空字节被拒。
