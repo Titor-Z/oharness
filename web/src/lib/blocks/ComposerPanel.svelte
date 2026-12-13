@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "@/lib/ui/icons/Icon.svelte";
   import SearchField from "@/lib/ui/search-field/SearchField.svelte";
   import { onMount } from "svelte";
   import type { Snippet } from "svelte";
@@ -31,6 +32,11 @@
     onPick: () => void;
     /** 取消并回到输入框。 */
     onCancel: () => void;
+    /** 返回上一层（两级菜单用）；给了就多一个返回钮，Esc 也先回上一层。 */
+    onback?: () => void;
+    /** 不渲染标题行（根层只摆几行，不需要标题与按键提示）。 */
+    headless?: boolean;
+
     /** 列表内容；分组标题由各面板自己渲染。 */
     children: Snippet;
     /** 空态文案。 */
@@ -48,6 +54,8 @@
     onMove,
     onPick,
     onCancel,
+    onback,
+    headless = false,
     children,
     empty = null,
   }: Props = $props();
@@ -94,7 +102,8 @@
         break;
       case "Escape":
         event.preventDefault();
-        onCancel();
+        if (onback !== undefined) onback();
+        else onCancel();
         break;
       default:
         break;
@@ -110,10 +119,17 @@
   bind:this={root}
   onkeydown={onKeyDown}
 >
-  <div class="panel-head">
-    <span class="panel-title">{title}</span>
-    <span class="panel-hint">↑↓ 选择 · Enter 确认 · Esc 取消</span>
-  </div>
+  {#if !headless}
+    <div class="panel-head">
+      {#if onback !== undefined}
+        <button type="button" class="back" aria-label="返回" onclick={onback}>
+          <Icon glyph="chevron-left-outline" size={14} />
+        </button>
+      {/if}
+      <span class="panel-title">{title}</span>
+      <span class="panel-hint">↑↓ 选择 · Enter 确认 · Esc 取消</span>
+    </div>
+  {/if}
   {#if searchable}
     <SearchField
       value={query}
@@ -134,6 +150,30 @@
 </div>
 
 <style>
+  /* 返回钮：只在 drilled pane 出现，回到「模型 / 推理等级」这一层。 */
+  .back {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-left: -4px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-tertiary);
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .back:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+  }
+
   .panel {
     display: flex;
     outline: none;

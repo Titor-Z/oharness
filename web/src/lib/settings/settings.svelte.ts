@@ -49,8 +49,8 @@ export const settings = $state({
   transcript: "detailed" as TranscriptMode,
   /** 工作步骤收起时机，值为 `CollapseTiming`。 */
   collapse: "completion" as CollapseTiming,
-  /** 收起后显示的回复，值为 `FoldedReplies`。 */
-  foldedReplies: "all" as FoldedReplies,
+  /** 收起后显示的回复，值为 `FoldedReplies`；只留最终回答，过程里零零碎碎的过渡句收进工作过程。 */
+  foldedReplies: "final" as FoldedReplies,
   /** `/` 菜单里命令名的显示方式。 */
   commandLabels: "both" as CommandLabelMode,
   /** 新会话默认思考档；已有会话用会话自己的档。 */

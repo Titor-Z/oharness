@@ -2,7 +2,13 @@
  * 模型与凭证状态。数据全部来自后端配置接口，不在前端留任何密钥。
  */
 
-import { ConfigClient, type ModelSummary, type ProviderView } from "@/lib/api/configClient";
+import {
+  ConfigClient,
+  type DiscoverCandidate,
+  type ModelSummary,
+  type ProviderProfile,
+  type ProviderView,
+} from "@/lib/api/configClient";
 
 /** 模型页与模型选择共用的一份状态。 */
 export class ModelsStore {
@@ -39,6 +45,51 @@ export class ModelsStore {
       this.error = String(error instanceof Error ? error.message : error);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** 新建一家提供商并刷新名册。 */
+  public async create(profile: ProviderProfile): Promise<boolean> {
+    return this.write(() => this.client.createProvider(profile));
+  }
+
+  /** 整份修改一家提供商并刷新名册。 */
+  public async update(id: string, profile: ProviderProfile): Promise<boolean> {
+    return this.write(() => this.client.updateProvider(id, profile));
+  }
+
+  /** 删除一家提供商并刷新名册。 */
+  public async remove(id: string): Promise<boolean> {
+    return this.write(() => this.client.deleteProvider(id));
+  }
+
+  /**
+   * 向提供商索取可用模型列表。
+   * @param target 表单里的地址与密钥；`provider` 给出时可从已存配置回填。
+   * @returns 成功时给候选模型，失败时给错误文案。
+   */
+  public async discover(target: {
+    baseUrl?: string;
+    apiKey?: string;
+    provider?: string;
+  }): Promise<{ models: DiscoverCandidate[]; error: string | null }> {
+    try {
+      return { models: await this.client.discoverModels(target), error: null };
+    } catch (error) {
+      return { models: [], error: String(error instanceof Error ? error.message : error) };
+    }
+  }
+
+  /** 写操作统一收口：成功后刷新名册，失败记错误。 */
+  private async write(run: () => Promise<unknown>): Promise<boolean> {
+    this.error = null;
+    try {
+      await run();
+      await this.load();
+      return true;
+    } catch (error) {
+      this.error = String(error instanceof Error ? error.message : error);
+      return false;
     }
   }
 

@@ -12,6 +12,7 @@ pub mod compaction;
 pub mod config;
 pub mod config_value;
 pub mod db;
+pub mod discover;
 pub mod event;
 pub mod history;
 pub mod import_pi;

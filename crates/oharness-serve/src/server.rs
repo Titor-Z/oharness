@@ -506,6 +506,16 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
         ("GET", "/api/policy") => reply(&mut stream, &cors, config_api::policy()),
         ("POST", "/api/policy") => reply(&mut stream, &cors, config_api::set_policy(&request.body)),
         ("GET", "/api/providers") => reply(&mut stream, &cors, config_api::providers()),
+        ("POST", "/api/providers") => reply(
+            &mut stream,
+            &cors,
+            config_api::create_provider(&request.body),
+        ),
+        ("POST", "/api/providers/discover") => reply(
+            &mut stream,
+            &cors,
+            config_api::discover_models(&request.body),
+        ),
         ("GET", "/api/models") => reply(&mut stream, &cors, config_api::models()),
         ("GET", "/api/capabilities") => reply(&mut stream, &cors, capabilities_api::list()),
         ("GET", "/api/commands") => reply(&mut stream, &cors, commands_api::list()),
@@ -540,6 +550,18 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             let id = provider_key_id(path).unwrap_or_default();
             reply(&mut stream, &cors, config_api::clear_key(&id))
         }
+        ("PUT", path) if provider_route(path).is_some() => {
+            let id = provider_route(path).unwrap_or_default();
+            reply(
+                &mut stream,
+                &cors,
+                config_api::update_provider(&id, &request.body),
+            )
+        }
+        ("DELETE", path) if provider_route(path).is_some() => {
+            let id = provider_route(path).unwrap_or_default();
+            reply(&mut stream, &cors, config_api::delete_provider(&id))
+        }
         _ => respond(
             &mut stream,
             404,
@@ -547,6 +569,15 @@ fn handle(mut stream: TcpStream) -> Result<(), String> {
             &cors,
             b"not found",
         ),
+    }
+}
+
+/// 从 `/api/providers/{id}` 里取供应商 id（不带子路径）。
+fn provider_route(path: &str) -> Option<String> {
+    let id = path.strip_prefix("/api/providers/")?;
+    match id.is_empty() || id.contains('/') {
+        true => None,
+        false => Some(id.to_string()),
     }
 }
 

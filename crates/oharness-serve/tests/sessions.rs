@@ -57,6 +57,42 @@ fn session_lifecycle() {
 
     let cwd = home.join("project");
     std::fs::create_dir_all(&cwd).expect("建工作目录");
+    // 名册不再内置：先把本用例要用的两个模型写进配置。
+    // 推理档也必须由模型声明，否则切 `high` 会被夹到 `none`。
+    let levels = || {
+        Some(
+            ["none", "low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .map(oharness_core::model::Effort::level)
+                .collect::<Vec<oharness_core::model::Effort>>(),
+        )
+    };
+    let mut config = oharness_core::config::Config::default();
+    config.providers.insert(
+        "deepseek".to_string(),
+        oharness_core::model::ProviderPatch {
+            base_url: Some("https://api.deepseek.com".to_string()),
+            models: Some(vec![
+                oharness_core::model::ModelPatch {
+                    id: Some("deepseek-flash".to_string()),
+                    reasoning: Some(true),
+                    levels: levels(),
+                    ..Default::default()
+                },
+                oharness_core::model::ModelPatch {
+                    id: Some("deepseek-v4-pro".to_string()),
+                    reasoning: Some(true),
+                    levels: levels(),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        },
+    );
+    config.default_provider = "deepseek".to_string();
+    config.default_model = "deepseek-flash".to_string();
+    config.save().expect("写测试配置");
+
     let sessions = sessions_api::global().expect("初始化");
     let created = sessions
         .create(None, None, Some(&cwd.to_string_lossy()), None, None, None)

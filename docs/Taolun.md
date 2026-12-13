@@ -586,3 +586,73 @@
 - 实现三（上传中）：点 × 先中止上传；若请求刚好在点 × 之后才落地，`.then` 里发现该行已不在草稿里，就立刻删掉服务端那份，避免孤儿。
 - 已发出去的：`attachments.reset()` 发送成功后清空草稿，不删服务端文件，历史里那句 `<attachments>` 仍然能 read。副作用要说清：X 掉之后，之前发过的同一份文件也会被一起删掉，那之后模型再 read 就会失败——× 的语义是「不留这份文件」，不是「本次不带」。
 - 校验：`cargo test -p oharness-serve` 全绿（23，新增 `delete_drops_name_then_object`）、`cargo fmt --check` 通过、`npx svelte-check` 0/0。CDP 实测：上传 `probe-del.txt` 后点 ×，`files/<摘要>` 与 `file-objects/<前两位>/<摘要>` 都消失；同名不同名共用字节时先删 `probe-a.txt`，`probe-b.txt` 仍可预览、对象仍在，删掉 `probe-b.txt` 后对象才消失；测试留下的探针文件已清理，附件目录只剩用户自己的 3 份。
+
+### 议题五十：模型页重做——不内置任何模型，全部由用户添加（TL20261213T182000）
+
+- 决定（用户）：默认不提供任何内置模型，所有模型都要用户自己添加；用户添加的地址必须是 OpenAI 格式，并省略 `/chat/completions` 后缀；支持向厂商索取模型列表（例如 `https://api.siliconflow.cn/v1`）；界面与操作对齐 dsh 的模型页。
+- 决定（用户）：旧配置里只有密钥、没有地址与模型的残条一律删除，不再提供「未完成」状态；协议只做 OpenAI 兼容一种；获取模型列表时优先用表单里尚未保存的密钥，为空再用已存的。
+- 解析：`model::provider_table` 不再以内置目录播种，只从 `config.providers` 构造；`catalog.rs` 保留但只服务 `import-pi` 的字段补全。空名册是合法配置，此时 `resolve_default` 报「尚未添加任何模型，请先在 设置 → 模型 里添加」。
+- 迁移：`Config` 新增 `drop_incomplete()`，读取库文档与旧 `config.json` 时丢掉缺 `baseUrl` 或缺 `models` 的供应商，并清掉指向它们的默认绑定。本机那条只有密钥的 `deepseek` 条目在首次读取时消失。
+- 接口：`POST /api/providers`（id 形状、地址去尾斜杠并拒收 `/chat/completions`、至少一个模型、`api` 固定 `openai-completions`、默认绑定为空时指向第一条模型）、`PUT /api/providers/{id}`（整份覆盖，省略 `apiKey` 保留原值，已删模型的多余覆盖一并清掉）、`DELETE /api/providers/{id}`（默认绑定回落到剩下的第一家）、`POST /api/providers/discover`（`GET {baseUrl}/models`，读 `data[].id`，顺带取 `name` 与容量；非 2xx 回「HTTP 状态 + 响应前 200 字」）。
+- 前端：模型页重写为「供应商行卡 + 行内表单 + 添加卡」，新增 `ProviderForm` / `ModelList` / `DiscoverDialog` / `LevelsEditor`；表单即时标红地址后缀与 Provider ID，模型列表可增删、可由「获取可用模型」拉候选（搜索、全选、至少留一个）后合并；删除走二次确认。
+- 空态：名册为空时输入区 chip 显示「未配置模型」、模型菜单给「去 设置 → 模型 添加」、发送被拦并提示去处；通用页的推理等级行隐藏、上下文窗口显示 `—`。
+- 校验：`cargo test --workspace` 全绿（core 154、cost 12、serve 26、contract 7、sessions 1）、`cargo fmt --check` 通过、`npx svelte-check` 0/0；真实服务实测 `GET /api/providers` 与 `/api/models` 均为空数组、`discover` 对 `https://api.siliconflow.cn/v1` 回「HTTP 401 Token is invalid」、带 `/chat/completions` 的地址被拒、创建后名册与默认绑定正确、`PUT` 省略密钥仍为已配置、`DELETE` 后默认清空、镜像里不含明文密钥、旧 `config.json` 的残条导入后被丢弃。
+
+### 议题五十补记：按 dsh 截图对齐模型页细节（TL20261213T190000）
+
+- 候选选择器（`DiscoverDialog`）按 dsh 截图收口：弹窗宽 420、描述 13/20、搜索框与「全选」同行（搜索 flex 1 1 240、全部 32 高）、候选列表 `gap 2` + `max-height 320`、行内 6px/8px 内边距与 13px 等宽 ID、空态居中、页脚两个 outline 按钮（「取消」「更新列表」）。
+- 模型行改成 dsh 的折叠行：收起时一行「模型 ID + 显示名 + 展开钮 + 删除钮（垃圾桶）」，展开后出现 ID / 显示名 / 上下文窗口 / 最大输出 token 数与「支持的推理档」列表（勾选档位、填 API 参数值、指定默认档）。
+- 推理档从「选中行下方的独立面板」搬进模型行，随整份供应商一次保存：`POST/PUT /api/providers` 的 `models[]` 现在接受 `reasoning` / `levels` / `defaultLevel`，服务端校验档位合法、不重复、`none` 不带参数值、默认档必须在列表里；原先设置页底部的「设为默认 / 推理档」重复列表随之删除。
+- Provider ID 在修改态也可编辑：`PUT /api/providers/{id}` 的请求体 `id` 与路径不同时视为改名，旧记录搬到新 id，默认绑定跟着改；默认绑定失效时改为回落到第一家的第一条模型（`Config::repair_default`），不再直接清空。
+- 供应商行对齐：删除改成红字文字动作（`删除`，无描边），新增按钮由虚线改 0.5px 实描边 36 高，展开时行首在显示名旁显示 provider id，缺密钥时红点 + 「未配置 API 密钥」，删除确认文案用 dsh 的「删除 {provider}？」「删除 {provider} 会移除其配置和存储的 API 密钥。」。
+- 校验：`cargo test --workspace` 全绿（core 154、cost 12、serve 26、contract 7、sessions 1）、`cargo fmt --check` 通过、`npx svelte-check` 0/0；CDP 实测：设置→模型→编辑→展开模型行（ID/显示名/上下文/输出/推理档齐全）、Provider ID 可编辑、候选弹窗宽 420、行高 30、列表 318/318 不裁切、页脚按钮为 outline。
+
+### 议题五十再记：模型行拖动排序、推理等级开关与容量手填（TL20261213T193000）
+
+- 模型行可拖动排序：收起行整行是拖拽源（`draggable`，展开行不拖），悬停出现六点抓手；`dragover` 按行的上 / 下半判定插入点，用 `::before` / `::after` 画 2px 品牌色落点线，`drop` 后按落点重排并收起展开态。
+- 推理等级改成 dsh 的开关形态：标题行右侧 `Switch`，打开时默认声明 `low` / `medium` / `high` 三档；每行是「档位下拉 + API 参数值输入（等宽字体）+ 删除」，下方「添加档位」按阶梯补下一档；「关闭思考」档的参数值输入禁用并显示占位。帮助按钮给出取值说明。
+- 容量改为可手填的文本：接受 `131072` / `256K` / `1M` / `2.5M`，留空表示用后端默认，非法输入在保存时标红并拒绝；回填时按整千整百万缩写成 `128K` / `1M`。占位提示沿用 dsh 的 `1M` / `128K`。
+- 实现位置：`models.ts` 新增 `parseCapacity` / `formatCapacity` / `capacityProblem`；`ModelList` 传 `capacityInvalid` 下标给两个容量框标红；`ProviderForm` 把容量错误纳入可保存判定。
+- 校验：`cargo test --workspace` 全绿、`cargo fmt --check` 通过、`npx svelte-check` 0/0；CDP 实测：收起行 `draggable=true`，合成 dragstart→dragover→drop 后两行顺序互换；推理开关可关可开且三档行齐全；上下文窗口输入 `256K` 可生效（文本可编辑）。
+
+### 议题五十补记二：模型 chip 两级菜单与开关动画（TL20261213T200000）
+
+- 现象（用户）：对话框右下角模型 chip 里没有把档位切换关联起来；全局 switch 没有动画；档位下拉看不全模型支持的档位。
+- 两级菜单：新增 `blocks/ModelMenu.svelte`，照 dsh 的 `ModelSelect`：根层两行「模型 / 推理等级」（左标签 + 右当前值 + 箭头），分别下钻到 `ModelPanel` 与 `ThinkingPanel`；根层不带标题行（`ComposerPanel` 新增 `headless`），下钻层头部多一个返回钮（`onback`），`Esc` 先回根层、再按才收起整张菜单。
+- 档位下拉：`LevelsEditor.choicesFor` 改为给出整条阶梯，选中别人占用的档位时两行对调，不再只列「未占用」的档位。
+- 开关动画：根因是 `Switch.svelte` 的按钮漏了 `switch` 类，`switch.css` 里 `[aria-checked="true"] .thumb { translateX(16px) }` 从未生效；补上后滑块 120ms 过渡移动、底色随状态换。
+- 顺带：`ThinkingPanel` 的参数值与档位名相同时不再重复显示一遍。
+- 校验：`npx svelte-check` 0/0；CDP 实测：chip 点开为「模型 / 推理等级」两行（高 70px），点「推理等级」进入档位列表（low/medium/high/xhigh/max）并可「返回」，点「模型」进入模型列表（含 512K 容量），根层 Esc 直接收起；开关 `transform` 关为 none、开为 `matrix(1,0,0,1,16,0)`。
+
+### 议题五十补记三：/model 与 /think 改为独立的列表弹窗（TL20261213T211500）
+
+- 决定（用户）：模型与档位的选择要用 `/xxx` 那种列表弹窗，是独立的两张列表，不是挂在输入框右下角 chip 下面的浮层。
+- 实现：`ComposerCard` 的 palette 增加两种类别 `model` / `effort`，与 `/`、`@` 共用 `CommandMenu`（贴在输入卡片上方、分组、搜索、键盘导航、当前项打勾）。chip 点击打开模型列表；`/model`（无参数）打开模型列表；`/thinking`（新增别名 `think`）无参数打开档位列表。
+- 行内容：模型列表按供应商分组，行尾是容量（`512K`），搜索框按名称与 ID 过滤，当前模型打勾；档位列表列出当前模型声明的档位，参数值与档位名不同时在行尾写出，当前档打勾。
+- 交互细节：`/model`、`/think` 执行时先清掉指令文本再开列表（不再被 `clearDraft()` 顺手关掉菜单）；`Esc` 收起列表；选择后关闭并落到会话或新会话默认。
+- 清理：删除只为 chip 浮层存在的 `ModelMenu`、`ModelPanel`、`ThinkingPanel`，并撤回 `ComposerPanel` 上的 `onback` / `headless` 扩展；权限面板保持原样。
+- 校验：`cargo test -p oharness-core` 全绿、`npx svelte-check` 0/0；CDP 实测：chip 打开的是卡片上方列表（分组 SiliconFlow、行尾 512K、可搜索）；`/model` 回车后模型列表出现且草稿被清空；`/think` 回车后档位列表出现（low/medium/high/xhigh/max，当前档带勾），回车选中后菜单收起。
+
+### 议题五十补记四：列表弹窗的键盘滚动与指针抢高亮（TL20261213T214000）
+
+- 现象（用户）：`/xxx` 列表用上下键移动高亮时，滚动条不跟着走；例如在第一行按上键回到最后一行，应自动滚到末尾。
+- 根因：指针停在列表上时，键盘把列表滚动，新滚进指针底下的行会触发 `mouseenter`，`onHover` 立刻把高亮抢回指针所在行，滚动被弹回去；另外高亮行贴边时圆角与内边距会削掉一点，看起来像没滚到位。
+- 修复：`ComposerCard` 新增 `paletteViaKeys` —— 键盘挪过高亮后忽略 `onHover`，直到 `pointermove` 真的发生才交还指针控制；`CommandMenu` 的自动滚动留 4px 余量（`PAD`），首尾行不再贴边。
+- 校验：`npx svelte-check` 0/0；CDP 实测（指针停在 42 行模型列表上）：按上键四次 `act` 2→1→0→41→40、`scrollTop` 到 1197（= 最大值）、高亮行完全可见；`@` 列表同样从第 0 行跳到第 68 行并滚到底。
+
+### 议题五十补记五：列表弹窗的滚动条贴右（TL20261213T220000）
+
+- 需求（用户）：`/xxx` 列表右侧滚动条要贴着菜单右边。
+- 实现：`CommandMenu` 的 `.menu` 去掉右侧内边距（`padding: 4px 0 4px 4px`），把 4px 缩进移到 `.viewport` 的 `padding-right` —— 行内容仍与左侧留白对称，滚动条落在菜单最右侧。CDP 实测：菜单右缘 1136.5、滚动容器右缘 1135.5（差值即玻璃描边 1px）、行内容右缘 1131.5（4px 缩进）。
+
+### 议题五十补记六：模型列表打开即聚焦搜索框，Esc 归位（TL20261213T223000）
+
+- 需求（用户）：`/model` 后光标应自动进搜索框；`Esc` 后再回到输入框。
+- 实现：`CommandMenu` 新增 `autofocusFilter`（配 `bind:this` 的搜索框，挂载后聚焦），只有模型列表传 `true`——`@` 菜单要靠继续打字筛选，不抢焦点；`openPaletteList` 不再调 `closePanel()`（它会排一帧把焦点交给编辑器，抢走搜索框），改为直接把卡片形态切回 `input`；选中模型 / 档位后把焦点交还编辑器。
+- 校验：`npx svelte-check` 0/0；CDP 实测：`/model` 回车后 `activeElement` 是 `.filter-input`（占位「搜索模型」），键入 `deep` 后列表只剩 DeepSeek 一行，`Esc` 后菜单关闭且 `activeElement` 回到 `.draft`。
+
+### 议题五十补记七：chip 弹窗与 /model、/think 列表各自独立（TL20261213T230000）
+
+- 决定（用户）：输入框右下角的「模型 · 思考强度」是独立的一套 UI 与弹窗，不与 `/model`、`/think` 的列表弹窗合并。
+- 实现：恢复 chip 的小弹窗 `blocks/ModelMenu.svelte`（`.popover` 贴着 chip 上方，根层「模型 / 推理等级」两行，各下钻到自己的列表，下钻层有返回钮、`Esc` 先回根层再收起、当前项打勾）；`/model`、`/think` 仍走 `CommandMenu` 的列表弹窗（卡片上方、带搜索、`/model` 打开即聚焦搜索框）。`ComposerPanel` 重新提供 `onback` / `headless` 两个可选扩展。
+- 校验：`npx svelte-check` 0/0；CDP 实测：点 chip 打开的是 `.popover`（不是 `.menu`），文案「模型 | xing4.1-preview | 推理等级 | low」，下钻档位后有返回钮、返回正常、`Esc` 收起；`/model` 与 `/think` 打开的仍是卡片上方的列表弹窗（含 `512K` 容量与档位清单）。

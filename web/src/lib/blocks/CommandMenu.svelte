@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CheckMark from "@/lib/ui/icons/CheckMark.svelte";
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import type { MenuItem } from "@/lib/blocks/menuItem.ts";
 
@@ -33,6 +34,10 @@
     searchable?: boolean;
     /** 搜索栏的值；不传则不显示。 */
     query?: string;
+    /** 搜索栏占位文案。 */
+    placeholder?: string;
+    /** 打开时把焦点放进搜索框（模型列表用；`@` 菜单靠继续打字筛选，不抢焦点）。 */
+    autofocusFilter?: boolean;
     /** 搜索栏输入。 */
     onQuery?: (value: string) => void;
     /** 搜索栏里的按键：上下移动与回车由输入框自己接住。 */
@@ -50,12 +55,25 @@
     onHover,
     searchable = false,
     query = "",
+    placeholder = "搜索",
+    autofocusFilter = false,
     onQuery,
     onSearchKey,
   }: Props = $props();
 
+  /** 高亮行与视口边缘之间留的余量。 */
+  const PAD = 4;
+
   /** 滚动容器。 */
   let viewportEl: HTMLDivElement | undefined = $state();
+  /** 搜索框；`autofocusFilter` 为真时把焦点挪进来。 */
+  let filterEl: HTMLInputElement | undefined = $state();
+
+  // 列表一挂上就把焦点交给搜索框，`Esc` 再由宿主把焦点还给编辑器。
+  $effect(() => {
+    if (!autofocusFilter || !searchable) return;
+    filterEl?.focus();
+  });
   /** 每行的外层元素，用于把高亮滚进视野。 */
   let wrapEls: HTMLDivElement[] = $state([]);
 
@@ -71,8 +89,9 @@
     if (wrap === undefined || box === undefined) return;
     const boxRect = box.getBoundingClientRect();
     const rowRect = wrap.getBoundingClientRect();
-    if (rowRect.top < boxRect.top) box.scrollTop += rowRect.top - boxRect.top;
-    else if (rowRect.bottom > boxRect.bottom) box.scrollTop += rowRect.bottom - boxRect.bottom;
+    // 留 4px 余量：贴着边缘时圆角与内边距会把这一行削掉一点，看起来像没滚到位。
+    if (rowRect.top < boxRect.top + PAD) box.scrollTop += rowRect.top - boxRect.top - PAD;
+    else if (rowRect.bottom > boxRect.bottom - PAD) box.scrollTop += rowRect.bottom - boxRect.bottom + PAD;
   });
 
   /**
@@ -92,10 +111,11 @@
     <div class="filter">
       <Icon glyph="search-outline" size={13} />
       <input
+        bind:this={filterEl}
         class="filter-input"
         type="text"
-        aria-label="筛选文件与会话"
-        placeholder="筛选文件与会话"
+        aria-label={placeholder}
+        placeholder={placeholder}
         value={query}
         oninput={(event) => onQuery?.(event.currentTarget.value)}
         onkeydown={(event) => onSearchKey?.(event)}
@@ -136,6 +156,9 @@
             {#if row.nameLabel !== null}<span class="alias-name">{row.nameLabel}</span>{/if}
             {#if row.aliasLabel !== null}<span class="alias-cn">{row.aliasLabel}</span>{/if}
           </span>
+          {#if row.checked === true}
+            <span class="check" aria-hidden="true"><CheckMark /></span>
+          {/if}
         </button>
         {#if row.drill === true}
           <button
@@ -162,7 +185,8 @@
     box-sizing: border-box;
     max-height: 320px;
     overflow: hidden;
-    padding: 4px;
+    /* 右侧不留内边距：滚动条要贴着菜单右边缘走。 */
+    padding: 4px 0 4px 4px;
     display: flex;
     flex-direction: column;
     border-radius: var(--dsw-radius-lg);
@@ -172,6 +196,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    /* 行内容自己缩进 4px，滚动条仍贴在最右侧。 */
+    padding-right: 4px;
     overflow-y: auto;
   }
 
@@ -224,6 +250,13 @@
   }
 
   /* 目录行的第二种动作：下钻一层。键盘用 Tab，指针点这里。 */
+  /* 当前项的对勾：与 chip 同色，行尾靠右。 */
+  .check {
+    display: inline-flex;
+    flex: none;
+    color: var(--dsw-alias-state-business-primary);
+  }
+
   .drill {
     display: grid;
     flex: none;

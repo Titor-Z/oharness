@@ -76,6 +76,7 @@ pub fn commands() -> Vec<CommandDescriptor> {
             aliases: vec![
                 "思考".to_string(),
                 "推理".to_string(),
+                "think".to_string(),
                 "thinklevel".to_string(),
             ],
             title: "切换思考档".to_string(),

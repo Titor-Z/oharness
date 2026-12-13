@@ -288,14 +288,14 @@ pub struct Config {
     pub workspaces: Vec<WorkspaceEntry>,
 }
 
-/// 默认供应商。
+/// 默认供应商：空串表示尚未选择（首次添加提供商时写入）。
 fn default_provider_id() -> String {
-    "deepseek".to_string()
+    String::new()
 }
 
-/// 默认模型。
+/// 默认模型：空串表示尚未选择。
 fn default_model_id() -> String {
-    "deepseek-flash".to_string()
+    String::new()
 }
 
 impl Default for Config {
@@ -352,14 +352,65 @@ impl Config {
         clone
     }
 
-    /// 读取指定路径的配置；文件不存在时返回内置默认。
+    /// 读取指定路径的配置；文件不存在时返回默认（没有任何供应商）。
     pub fn load_from(path: &Path) -> Result<Config, String> {
         match fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|error| format!("配置解析失败（{}）：{error}", path.display())),
+            Ok(text) => {
+                let mut config: Config = serde_json::from_str(&text)
+                    .map_err(|error| format!("配置解析失败（{}）：{error}", path.display()))?;
+                config.drop_incomplete();
+                Ok(config)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(error) => Err(format!("配置读取失败（{}）：{error}", path.display())),
         }
+    }
+
+    /// 丢掉「不完整」的供应商：缺地址或缺模型的条目不能服务任何请求。
+    ///
+    /// 旧版本把内置目录当底座，用户配置里可能只留了一条密钥；没有内置模型后
+    /// 这类残条既不可用也不可在界面上补全，直接在读入时移除。
+    pub fn drop_incomplete(&mut self) {
+        self.providers.retain(|_id, patch| {
+            let has_base = patch
+                .base_url
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty());
+            let has_models = patch
+                .models
+                .as_deref()
+                .is_some_and(|models| !models.is_empty());
+            has_base && has_models
+        });
+        self.repair_default();
+    }
+
+    /// 默认绑定失效时重新指向第一家的第一条模型；一家都不剩时清空。
+    pub fn repair_default(&mut self) {
+        let keeps = self
+            .providers
+            .get(&self.default_provider)
+            .and_then(|patch| patch.models.as_deref())
+            .is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|model| model.id.as_deref() == Some(self.default_model.as_str()))
+            });
+        if keeps {
+            return;
+        }
+        let Some((id, patch)) = self.providers.iter().next() else {
+            self.default_provider.clear();
+            self.default_model.clear();
+            return;
+        };
+        self.default_provider = id.clone();
+        self.default_model = patch
+            .models
+            .as_deref()
+            .and_then(|models| models.first())
+            .and_then(|model| model.id.clone())
+            .unwrap_or_default();
     }
 
     /// 写入指定路径：先写临时文件再改名，权限 0600。
@@ -380,12 +431,17 @@ impl Config {
             .map_err(|error| format!("配置落盘失败（{}）：{error}", path.display()))
     }
 
-    /// 结构校验：供应商可合并、模型 id 唯一、默认模型可解析。
+    /// 结构校验：供应商完整、模型 id 唯一、默认模型可解析。
+    ///
+    /// 名册为空（用户还没添加任何模型）是合法状态，此时不要求默认绑定。
     pub fn validate(&self) -> Result<(), String> {
         let table = crate::model::provider_table(self)?;
         for provider in table.values() {
-            if provider.base_url.is_empty() {
+            if provider.base_url.trim().is_empty() {
                 return Err(format!("供应商 {} 缺少 baseUrl", provider.id));
+            }
+            if provider.models.is_empty() {
+                return Err(format!("供应商 {} 没有任何模型", provider.id));
             }
             let mut seen = Vec::new();
             for model in &provider.models {
@@ -394,6 +450,9 @@ impl Config {
                 }
                 seen.push(model.id.clone());
             }
+        }
+        if table.is_empty() {
+            return Ok(());
         }
         crate::model::resolve_default(self)?;
         Ok(())
@@ -431,9 +490,11 @@ fn load_document(db: &nodblite::Database) -> Result<Option<Config>, String> {
     {
         agent.remove("maxSteps");
     }
-    serde_json::from_value(body)
-        .map(Some)
-        .map_err(|error| format!("配置文档解析失败：{error}"))
+    let mut config: Config =
+        serde_json::from_value(body).map_err(|error| format!("配置文档解析失败：{error}"))?;
+    // 旧版本的残条（只有密钥、没有地址与模型）在读取时丢弃，並清掉失效的默认绑定。
+    config.drop_incomplete();
+    Ok(Some(config))
 }
 
 /// 把整份配置写成一个文档（配置很小，整份覆盖比逐字段合并更好维护）。
@@ -563,19 +624,44 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_complete() {
+    fn defaults_are_empty() {
         let config = Config::default();
-        assert_eq!(config.default_provider, "deepseek");
+        // 不内置任何供应商与模型：默认绑定两个字段都是空串。
+        assert_eq!(config.default_provider, "");
+        assert_eq!(config.default_model, "");
+        assert!(config.providers.is_empty());
+        assert!(config.validate().is_ok(), "空名册是合法状态");
         assert_eq!(config.server.port, 8788);
         assert_eq!(config.agent.policy, Policy::ReadOnly);
         assert_eq!(config.paths.sessions, "~/.oharness/sessions");
     }
 
     #[test]
+    fn incomplete_provider_is_dropped() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "deepseek".to_string(),
+            crate::model::ProviderPatch {
+                api_key: Some("sk-old".to_string()),
+                ..crate::model::ProviderPatch::default()
+            },
+        );
+        config.default_provider = "deepseek".to_string();
+        config.default_model = "deepseek-flash".to_string();
+
+        config.drop_incomplete();
+
+        assert!(config.providers.is_empty(), "缺地址与模型的残条应被丢弃");
+        assert_eq!(config.default_provider, "");
+        assert_eq!(config.default_model, "");
+    }
+
+    #[test]
     fn missing_file_returns_defaults() {
         let config = Config::load_from(std::path::Path::new("/tmp/oharness-missing-config.json"))
             .expect("缺失文件不应报错");
-        assert_eq!(config.default_model, "deepseek-flash");
+        assert_eq!(config.default_model, "");
+        assert!(config.providers.is_empty());
     }
 
     #[test]

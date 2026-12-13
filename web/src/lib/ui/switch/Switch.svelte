@@ -31,7 +31,7 @@
   {title}
   {disabled}
   class={[
-    "relative box-border flex-none w-9 h-5 p-0.5 border-0 rounded-full corner-round cursor-pointer bg-border-l3",
+    "switch relative box-border flex-none w-9 h-5 p-0.5 border-0 rounded-full corner-round cursor-pointer bg-border-l3",
     "aria-checked:bg-brand-primary disabled:cursor-default disabled:opacity-50",
     className,
   ]

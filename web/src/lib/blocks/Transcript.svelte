@@ -3,11 +3,12 @@
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import MessageActions from "@/lib/blocks/MessageActions.svelte";
   import TurnStatusRow from "@/lib/blocks/TurnStatusRow.svelte";
+  import RunningStatus from "@/lib/blocks/RunningStatus.svelte";
   import ReasoningRow from "@/lib/blocks/ReasoningRow.svelte";
   import ProcessRow from "@/lib/blocks/ProcessRow.svelte";
   import DisclosureRow from "@/lib/ui/disclosure/DisclosureRow.svelte";
   import { policyFor, stepRunsGrouped } from "@/lib/conversation/presentation";
-  import { categories, kindOfTool, processTitle, thinkingTitle } from "@/lib/conversation/processGroup";
+  import { categories, kindOfTool, processTitle } from "@/lib/conversation/processGroup";
   import type { ProcessKind } from "@/lib/conversation/processGroup";
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { reveal } from "@/lib/ui/motion/reveal.ts";
@@ -297,6 +298,7 @@
       {@const deferred = settings.collapse === "next-input" && index === turns.length - 1}
       {@const grouped = stepRunsGrouped(policy, running, deferred) && kinds.length > 0}
       {@const open = running || (manual[index] ?? defaultOpen(foldable, deferred))}
+      {@const answer = settings.foldedReplies === "final" && !running ? repliesOf(turn)[0] : undefined}
       {#if turn.user !== null}
         <div class="user-row" data-turn={index}>
           <div class="bubble">
@@ -317,35 +319,46 @@
             onToggle={() => (manual[index] = !open)}
           />
         {/if}
-        {#if open}
-          {#if grouped}
+        {#if running}
+          <!-- 运行中：过程行直接平铺（同 dsh 的 flat 最新轮），尾部是蓝色运行状态；正文区不渲染。 -->
+          <div class="group-rows">
+            {#each turn.steps as step}
+              {@render stepRows(step, running)}
+            {/each}
+            {#each turn.steps as step}
+              {#if step.text !== ""}
+                <Markdown text={step.text} />
+              {/if}
+            {/each}
+          </div>
+          <RunningStatus startTime={turn.user?.time ?? null} />
+        {:else if open}
+          {#if kinds.length > 0}
             <div use:reveal>
               <DisclosureRow
                 icon="plan-outline"
-                title={running ? thinkingTitle(kinds) : processTitle(kinds)}
-                open={groupOpen[index] ?? isLatest(index)}
-                expandable
-                {running}
-                onToggle={() => (groupOpen[index] = !(groupOpen[index] ?? isLatest(index)))}
+                title={processTitle(kinds)}
+                open={grouped ? (groupOpen[index] ?? isLatest(index)) : true}
+                expandable={grouped}
+                onToggle={() => grouped && (groupOpen[index] = !(groupOpen[index] ?? isLatest(index)))}
               >
                 {#snippet children()}
                   <div class="group-rows">
                     {#each turn.steps as step}
-                      {@render stepRows(step, running)}
+                      {@render stepRows(step, false)}
+                    {/each}
+                    {#each turn.steps as step}
+                      {#if answer !== undefined && step !== answer && step.text !== ""}
+                        <Markdown text={step.text} />
+                      {/if}
                     {/each}
                   </div>
                 {/snippet}
               </DisclosureRow>
             </div>
-          {:else}
-            {#each turn.steps as step}
-              {@render stepRows(step, running)}
-            {/each}
           {/if}
-          {#each turn.steps as step}
-            {#if step.text !== ""}
-              <Markdown text={step.text} />
-            {/if}
+          {#each repliesOf(turn) as reply}
+            <Markdown text={reply.text} />
           {/each}
         {:else}
           {#each repliesOf(turn) as step}

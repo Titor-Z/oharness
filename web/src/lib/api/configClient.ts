@@ -41,9 +41,7 @@ export interface ProviderView {
   id: string;
   /** 显示名。 */
   name: string;
-  /** 是否来自内置目录。 */
-  builtIn: boolean;
-  /** 接口基地址。 */
+  /** 接口基地址（OpenAI 兼容，不带 `/chat/completions`）。 */
   baseUrl: string;
   /** 协议形态。 */
   api: "openai-completions" | "anthropic-messages";
@@ -51,6 +49,50 @@ export interface ProviderView {
   apiKeyConfigured: boolean;
   /** 模型列表。 */
   models: ModelView[];
+}
+
+/** 一个待保存的模型定义（新建 / 修改供应商时提交）。 */
+export interface ModelProfile {
+  /** 模型 ID。 */
+  id: string;
+  /** 显示名。 */
+  name?: string;
+  /** 上下文窗口。 */
+  contextWindow?: number;
+  /** 输出上限。 */
+  maxTokens?: number;
+  /** 是否支持思考。 */
+  reasoning?: boolean;
+  /** 支持的推理档；每项给出真正写进请求体的取值。 */
+  levels?: { level: string; wire?: string | null }[];
+  /** 默认档；必须出现在 `levels` 里。 */
+  defaultLevel?: string;
+}
+
+/** 一家待保存的供应商定义。 */
+export interface ProviderProfile {
+  /** 供应商 id；修改时与路径一致。 */
+  id: string;
+  /** 显示名。 */
+  name: string;
+  /** 接口基地址。 */
+  baseUrl: string;
+  /** 凭证；省略表示保留原值。 */
+  apiKey?: string;
+  /** 模型列表。 */
+  models: ModelProfile[];
+}
+
+/** 模型列表接口探测到的候选模型。 */
+export interface DiscoverCandidate {
+  /** 模型 ID。 */
+  id: string;
+  /** 显示名；提供商未给时不填。 */
+  name?: string;
+  /** 上下文窗口；提供商未给时不填。 */
+  contextWindow?: number;
+  /** 输出上限；提供商未给时不填。 */
+  maxTokens?: number;
 }
 
 /** 扁平模型条目。 */
@@ -154,6 +196,38 @@ export class ConfigClient {
   /** 清除凭证。 */
   public async clearKey(provider: string): Promise<void> {
     await this.request("DELETE", `/api/providers/${encodeURIComponent(provider)}/key`);
+  }
+
+  /** 新建一家 OpenAI 兼容的模型提供商。 */
+  public async createProvider(profile: ProviderProfile): Promise<ProviderView> {
+    return this.request<ProviderView>("POST", "/api/providers", profile);
+  }
+
+  /** 整份覆盖一家提供商（id 不可改）。 */
+  public async updateProvider(id: string, profile: ProviderProfile): Promise<ProviderView> {
+    return this.request<ProviderView>("PUT", `/api/providers/${encodeURIComponent(id)}`, profile);
+  }
+
+  /** 删除一家提供商。 */
+  public async deleteProvider(id: string): Promise<void> {
+    await this.request("DELETE", `/api/providers/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * 向提供商索取可用模型列表（`GET {baseUrl}/models`）。
+   * @param target 当前表单里的地址与密钥；`provider` 给出时地址与密钥可从已存配置回填。
+   */
+  public async discoverModels(target: {
+    baseUrl?: string;
+    apiKey?: string;
+    provider?: string;
+  }): Promise<DiscoverCandidate[]> {
+    const body = await this.request<{ models: DiscoverCandidate[] }>(
+      "POST",
+      "/api/providers/discover",
+      target,
+    );
+    return body.models;
   }
 
   /** 发请求并解 JSON；非 2xx 抛带后端文案的错误。 */

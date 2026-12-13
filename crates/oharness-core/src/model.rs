@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::catalog;
 use crate::config::Config;
 
 /// 未声明缓存时长时的默认值：5 分钟。
@@ -545,22 +544,14 @@ impl ResolvedModel {
     }
 }
 
-/// 合并内置目录与用户配置，得到完整供应商表。
+/// 合并用户配置，得到完整供应商表。
+///
+/// 不内置任何供应商或模型：名册完全来自 `config.providers`，用户没添加时为空表。
 pub fn provider_table(config: &Config) -> Result<BTreeMap<String, Provider>, String> {
-    let mut table: BTreeMap<String, Provider> = catalog::builtin()
-        .into_iter()
-        .map(|provider| (provider.id.clone(), provider))
-        .collect();
-
+    let mut table: BTreeMap<String, Provider> = BTreeMap::new();
     for (id, patch) in &config.providers {
-        match table.get_mut(id) {
-            Some(provider) => provider.apply(id, patch)?,
-            None => {
-                table.insert(id.clone(), Provider::from_patch(id, patch)?);
-            }
-        }
+        table.insert(id.clone(), Provider::from_patch(id, patch)?);
     }
-
     Ok(table)
 }
 
@@ -602,19 +593,24 @@ pub fn resolve(config: &Config, binding: &ModelBinding) -> Result<ResolvedModel,
     })
 }
 
-/// 解析新会话默认模型；默认值缺失时回落到目录里的第一个可用项。
+/// 解析新会话默认模型；默认值缺失时回落到表里的第一个可用项。
 pub fn resolve_default(config: &Config) -> Result<ResolvedModel, String> {
     let table = provider_table(config)?;
     let provider = match table.get(&config.default_provider) {
         Some(provider) => provider,
-        None => table.values().next().ok_or("内置目录为空")?,
+        None => table
+            .values()
+            .next()
+            .ok_or("尚未添加任何模型，请先在 设置 → 模型 里添加")?,
     };
     let model = match provider.model(&config.default_model) {
         Some(model) => model,
-        None => provider
-            .models
-            .first()
-            .ok_or_else(|| format!("供应商 {} 没有任何模型", provider.id))?,
+        None => provider.models.first().ok_or_else(|| {
+            format!(
+                "供应商 {} 没有任何模型，请先在 设置 → 模型 里添加",
+                provider.id
+            )
+        })?,
     };
 
     resolve(
@@ -815,24 +811,64 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// 测试用的最小名册：一家供应商、两个模型。
+    fn demo_config() -> Config {
+        let mut config = Config::default();
+        config.providers.insert(
+            "demo".to_string(),
+            ProviderPatch {
+                base_url: Some("https://example.com/v1".to_string()),
+                compat: Some(Compat {
+                    thinking_format: Some(ThinkingFormat::Deepseek),
+                    ..Compat::default()
+                }),
+                models: Some(vec![
+                    ModelPatch {
+                        id: Some("m1".to_string()),
+                        ..ModelPatch::default()
+                    },
+                    ModelPatch {
+                        id: Some("m2".to_string()),
+                        ..ModelPatch::default()
+                    },
+                ]),
+                ..ProviderPatch::default()
+            },
+        );
+        config.default_provider = "demo".to_string();
+        config.default_model = "m1".to_string();
+        config
+    }
+
     #[test]
-    fn resolve_uses_builtin_catalog() {
-        let config = Config::default();
+    fn resolve_uses_configured_provider() {
+        let config = demo_config();
         let resolved = resolve(
             &config,
             &ModelBinding {
-                provider: "deepseek".to_string(),
-                model: "deepseek-flash".to_string(),
+                provider: "demo".to_string(),
+                model: "m1".to_string(),
             },
         )
-        .expect("内置模型应可解析");
+        .expect("已配置的模型应可解析");
         assert_eq!(resolved.api(), Api::OpenAiCompletions);
+        assert_eq!(resolved.base_url(), "https://example.com/v1");
         assert_eq!(resolved.compat.thinking_format(), ThinkingFormat::Deepseek);
     }
 
     #[test]
-    fn unknown_provider_lists_candidates() {
+    fn empty_catalog_reports_how_to_add_models() {
         let config = Config::default();
+        let error = super::resolve_default(&config).expect_err("空名册应报错");
+        assert!(
+            error.contains("设置 → 模型"),
+            "错误文案应指向模型页：{error}"
+        );
+    }
+
+    #[test]
+    fn unknown_provider_lists_candidates() {
+        let config = demo_config();
         let error = resolve(
             &config,
             &ModelBinding {
@@ -841,20 +877,20 @@ mod tests {
             },
         )
         .expect_err("未知供应商应报错");
-        assert!(error.contains("deepseek"));
+        assert!(error.contains("demo"));
     }
 
     #[test]
     fn disabled_model_is_rejected() {
         let config = Config {
-            enabled_models: vec!["deepseek/*".to_string()],
-            ..Config::default()
+            enabled_models: vec!["demo/m1".to_string()],
+            ..demo_config()
         };
         let result = resolve(
             &config,
             &ModelBinding {
-                provider: "deepseek".to_string(),
-                model: "deepseek-flash".to_string(),
+                provider: "demo".to_string(),
+                model: "m1".to_string(),
             },
         );
         assert!(result.is_ok());
@@ -862,8 +898,8 @@ mod tests {
         let result = resolve(
             &config,
             &ModelBinding {
-                provider: "ant-ling".to_string(),
-                model: "Ling-3.2-flash".to_string(),
+                provider: "demo".to_string(),
+                model: "m2".to_string(),
             },
         );
         assert!(result.is_err());

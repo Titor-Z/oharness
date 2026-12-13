@@ -118,8 +118,10 @@
       : (models.defaultModel?.defaultEffort ?? "off"),
   );
 
-  /** 默认模型的上下文窗口，按千 / 百万缩写。 */
-  const contextLabel = $derived(formatCapacity(models.defaultModel?.contextWindow ?? 0));
+  /** 默认模型的上下文窗口，按千 / 百万缩写；没有模型时显示破折号。 */
+  const contextLabel = $derived(
+    models.defaultModel === null ? "—" : formatCapacity(models.defaultModel.contextWindow),
+  );
 
   /**
    * 把 token 数缩成 `128K` / `1M` 这种形式（同 dsh 模型页的容量写法）。
@@ -310,19 +312,21 @@
     />
   </div>
 
-  {#if EFFORTS.length > 0}
-    <div class="row">
-      <div class="row-text">
-        <div class="row-title">新会话推理等级</div>
-        <div class="row-desc">新会话默认的思考强度；已有会话在对话框的模型菜单里单独切换</div>
+  {#if models.defaultModel !== null}
+    {#if EFFORTS.length > 0}
+      <div class="row">
+        <div class="row-text">
+          <div class="row-title">新会话推理等级</div>
+          <div class="row-desc">新会话默认的思考强度；已有会话在对话框的模型菜单里单独切换</div>
+        </div>
+        <Select
+          label="新会话推理等级"
+          value={effort}
+          options={EFFORTS}
+          onchange={(id) => (settings.thinking = id)}
+        />
       </div>
-      <Select
-        label="新会话推理等级"
-        value={effort}
-        options={EFFORTS}
-        onchange={(id) => (settings.thinking = id)}
-      />
-    </div>
+    {/if}
   {/if}
 
   <div class="row single">

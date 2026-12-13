@@ -3,8 +3,6 @@
   import Icon from "@/lib/ui/icons/Icon.svelte";
   import TextShimmer from "@/lib/ui/text-shimmer/TextShimmer.svelte";
   import { models } from "@/lib/settings/models.svelte.ts";
-  import ModelPanel from "@/lib/blocks/ModelPanel.svelte";
-  import ThinkingPanel from "@/lib/blocks/ThinkingPanel.svelte";
   import PermissionPanel from "@/lib/blocks/PermissionPanel.svelte";
   import { settings } from "@/lib/settings/settings.svelte.ts";
   import { sessions } from "@/lib/conversation/sessions.svelte.ts";
@@ -14,6 +12,7 @@
   import type { TriggerHit } from "@/lib/conversation/commands.svelte.ts";
   import type { MenuItem } from "@/lib/blocks/menuItem.ts";
   import CommandMenu from "@/lib/blocks/CommandMenu.svelte";
+  import ModelMenu from "@/lib/blocks/ModelMenu.svelte";
   import DraftEditor from "@/lib/composer/DraftEditor.svelte";
   import AttachmentRail from "@/lib/composer/AttachmentRail.svelte";
   import DropOverlay from "@/lib/composer/DropOverlay.svelte";
@@ -51,8 +50,8 @@
     busy?: boolean;
   }
 
-  /** 卡片当前处于哪种形态：输入框或三种选择面板。 */
-  let composerMode = $state<"input" | "model" | "thinking" | "permission">("input");
+  /** 卡片当前处于哪种形态：输入框或权限面板（模型与档位走输入框上方的列表菜单）。 */
+  let composerMode = $state<"input" | "model" | "permission">("input");
 
   /**
    * 收起弹窗并把焦点、光标交还输入框。
@@ -120,11 +119,19 @@
   /** 提示的自动清除定时器。 */
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   /** 当前展开的是哪种触发：`/` 指令或 `@` 引用。 */
-  let paletteKind = $state<"slash" | "at" | null>(null);
+  let paletteKind = $state<"slash" | "at" | "model" | "effort" | null>(null);
   /** 触发片段。 */
   let paletteHit = $state<TriggerHit | null>(null);
   /** 菜单高亮下标。 */
   let paletteActive = $state(0);
+  /**
+   * 上一次挪高亮是不是键盘做的。
+   *
+   * 指针停在列表上时，键盘把列表滚到别处，新滚进来的行会在指针底下触发
+   * `mouseenter`，把高亮又抢回指针所在的行 —— 看起来就是「上键跳不到最后一个」。
+   * 键盘挪过之后先忽略指针的 hover，直到指针真的动了才交还控制权。
+   */
+  let paletteViaKeys = $state(false);
   /** 菜单筛选词：默认跟着触发器后面的输入走，也可在菜单搜索栏里直接改。 */
   let paletteQuery = $state("");
   /** 被 Esc 关掉的触发片段；同片段重新出现时不自动弹回。 */
@@ -227,8 +234,10 @@
         ) ?? models.defaultModel),
   );
 
-  /** chip 文案：模型名。 */
-  const modelName = $derived(activeModel?.name ?? "请选择模型");
+  /** chip 文案：模型名；名册为空时明确说“未配置模型”。 */
+  const modelName = $derived(
+    activeModel?.name ?? (models.models.length === 0 ? "未配置模型" : "请选择模型"),
+  );
 
   /** 当前思考档的中文名；模型不支持思考时不显示。 */
   const effortName = $derived.by(() => {
@@ -242,20 +251,136 @@
   /** 光标位置；补全与执行都要按它切分草稿。 */
   let caretAt = $state(0);
 
-  /** 菜单行：`/` 取指令目录，`@` 取引用候选。 */
-  const paletteRows = $derived<MenuItem[]>(
-    paletteKind === "at"
-      ? references.items()
-      : paletteKind === "slash"
-        ? commands.rows(paletteQuery)
-        : [],
+  /** 菜单标题：`/` 是「指令」，`@` 是「引用文件」，模型与档位各有自己的标题。 */
+  const paletteTitle = $derived.by(() => {
+    switch (paletteKind) {
+      case "at":
+        return "引用文件";
+      case "slash":
+        return "指令";
+      case "model":
+        return "模型";
+      case "effort":
+        return "推理等级";
+      default:
+        return "";
+    }
+  });
+
+  /** 容量缩写，供模型行右侧显示。 */
+  function capacityLabel(tokens: number): string {
+    if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
+    if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
+    return String(tokens);
+  }
+
+  /** 模型列表：按供应商分组，行尾是容量；菜单里带搜索时按筛选词过滤。 */
+  const modelRows = $derived<MenuItem[]>(
+    models.models
+      .filter((item) => {
+        const needle = (paletteKind === "model" ? paletteQuery : "").trim().toLowerCase();
+        if (needle === "") return true;
+        return item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle);
+      })
+      .map((item) => ({
+      kind: "model",
+      key: `model:${item.provider}/${item.id}`,
+      group: models.providers.find((provider) => provider.id === item.provider)?.name ?? item.provider,
+      icon: "data-outline",
+      name: `${item.provider}/${item.id}`,
+      title: item.name,
+      detail: capacityLabel(item.contextWindow),
+        nameLabel: null,
+        aliasLabel: null,
+      })),
   );
 
+  /** 当前档：会话自己的优先，否则用新会话默认。 */
+  const currentLevel = $derived(currentSession?.thinkingLevel ?? settings.thinking);
+
+  /** 档位列表：当前模型声明的档位，行尾是真正写进请求体的取值。 */
+  const effortRows = $derived<MenuItem[]>(
+    (activeModel?.efforts ?? []).map((effort) => ({
+      kind: "effort",
+      key: `effort:${effort.level}`,
+      group: "",
+      icon: "think-outline",
+      name: effort.level,
+      title: effortLabel(effort.level),
+      detail:
+        effort.wire !== null && effort.wire !== undefined && effort.wire !== effort.level
+          ? effort.wire
+          : "",
+      nameLabel: null,
+      aliasLabel: null,
+      checked: effort.level === currentLevel,
+    })),
+  );
+
+  /**
+   * 打开（同一个再点一次收起）模型 / 档位列表。
+   * 这两个列表与 `/`、`@` 用同一个弹窗：贴在输入卡片上方、自带键盘导航，
+   * 不再往右下角 chip 下面挂一层浮层。
+   * @param kind 要打开的列表。
+   */
+  function openPaletteList(kind: "model" | "effort"): void {
+    notice = null;
+    // 不调 closePanel()：它会把焦点排到下一帧交给编辑器，抢走搜索框的焦点。
+    composerMode = "input";
+    if (paletteKind === kind) {
+      closePalette();
+      return;
+    }
+    paletteDismissed = null;
+    paletteSynth = true;
+    paletteSynthDraft = draft;
+    paletteKind = kind;
+    paletteHit = {
+      start: caretAt,
+      query: "",
+      leading: draft.slice(0, caretAt).trim() === "",
+      quoted: false,
+    };
+    paletteQuery = "";
+    paletteActive = 0;
+    if (kind === "model") void models.load();
+  }
+
+  /** 菜单行：`/` 取指令目录，`@` 取引用候选，模型与档位各取自己的列表。 */
+  const paletteRows = $derived.by<MenuItem[]>(() => {
+    switch (paletteKind) {
+      case "at":
+        return references.items();
+      case "slash":
+        return commands.rows(paletteQuery);
+      case "model":
+        return modelRows;
+      case "effort":
+        return effortRows;
+      default:
+        return [];
+    }
+  });
+
   /** 菜单是否还在等目录。 */
-  const paletteLoading = $derived(paletteKind === "at" ? references.loading : !commands.ready);
+  const paletteLoading = $derived(
+    paletteKind === "at" ? references.loading : paletteKind === "slash" ? !commands.ready : false,
+  );
 
   /** 目录加载失败文案。 */
-  const paletteError = $derived(paletteKind === "at" ? references.error : commands.error);
+  const paletteError = $derived(
+    paletteKind === "at" ? references.error : paletteKind === "slash" ? commands.error : null,
+  );
+
+  // 指针真的移动过（不是被滚动扫到的行）才恢复 hover 控制高亮。
+  $effect(() => {
+    if (paletteKind === null) return;
+    const onMove = (): void => {
+      paletteViaKeys = false;
+    };
+    document.addEventListener("pointermove", onMove);
+    return () => document.removeEventListener("pointermove", onMove);
+  });
 
   /** 查询串变化时把高亮收回第一行。 */
   $effect(() => {
@@ -393,6 +518,24 @@
    * @param row 选中的行。
    */
   function acceptRow(row: MenuItem): void {
+    // 模型与档位是独立列表的行：它们不碰草稿，也不需要触发片段。
+    if (row.kind === "model") {
+      const cut = row.name.indexOf("/");
+      const provider = row.name.slice(0, cut);
+      const modelId = row.name.slice(cut + 1);
+      closePalette();
+      if (sessions.currentId === null) void models.setDefault(provider, modelId);
+      else void sessions.switchModel(sessions.currentId, provider, modelId);
+      editor?.focus();
+      return;
+    }
+    if (row.kind === "effort") {
+      closePalette();
+      settings.thinking = row.name;
+      if (sessions.currentId !== null) void sessions.switchThinking(sessions.currentId, row.name);
+      editor?.focus();
+      return;
+    }
     const hit = paletteHit;
     if (hit === null || editor === undefined) return;
     // 按钮开的合成菜单没有触发片段：落点收在光标处，起点与终点重合。
@@ -519,9 +662,11 @@
   function paletteKey(event: KeyboardEvent): boolean {
     switch (event.key) {
       case "ArrowDown":
+        paletteViaKeys = true;
         paletteActive = (paletteActive + 1) % paletteRows.length;
         return true;
       case "ArrowUp":
+        paletteViaKeys = true;
         paletteActive = (paletteActive - 1 + paletteRows.length) % paletteRows.length;
         return true;
       case "Enter": {
@@ -545,6 +690,13 @@
     }
   }
 
+  /** 清空草稿文本，但不动菜单（指令切到列表时用）。 */
+  function clearText(): void {
+    draft = "";
+    caretAt = 0;
+    editor?.clear();
+  }
+
   /** 清空草稿。 */
   function clearDraft(): void {
     draft = "";
@@ -560,6 +712,11 @@
    */
   function send(): void {
     if (empty) return;
+    // 没有任何模型时不发请求：服务端必然报错，先把去处告诉用户。
+    if (models.models.length === 0) {
+      showNotice("请先在 设置 → 模型 里添加模型");
+      return;
+    }
     if (attachments.uploading) {
       showNotice("附件还在上传，请稍候");
       return;
@@ -593,12 +750,21 @@
     const argument = line.rawInput.trim();
     switch (row.kind) {
       case "model":
-        if (argument === "") openPanel("model");
-        else await applyModelArgument(argument);
+        if (argument === "") {
+          // 清掉指令文本再开列表：列表本身就是这次交互的界面。
+          clearText();
+          openPaletteList("model");
+          return;
+        }
+        await applyModelArgument(argument);
         break;
       case "thinking":
-        if (argument === "") openPanel("thinking");
-        else await applyThinkingArgument(argument);
+        if (argument === "") {
+          clearText();
+          openPaletteList("effort");
+          return;
+        }
+        await applyThinkingArgument(argument);
         break;
       case "permission":
         if (argument === "") openPanel("permission");
@@ -626,7 +792,7 @@
    * 打开/收起小弹窗：同一个 chip 再点一次收起，输入框始终留在原位。
    * @param mode 弹窗类别。
    */
-  function openPanel(mode: "model" | "thinking" | "permission"): void {
+  function openPanel(mode: "model" | "permission"): void {
     closePalette();
     if (composerMode === mode) {
       closePanel();
@@ -838,11 +1004,9 @@
   </div>
 
   {#if composerMode !== "input"}
-    <div class="popover glass-surface" class:popover-right={composerMode !== "permission"}>
+    <div class="popover glass-surface" class:popover-right={composerMode === "model"}>
       {#if composerMode === "model"}
-        <ModelPanel onDone={closePanel} />
-      {:else if composerMode === "thinking"}
-        <ThinkingPanel onDone={closePanel} />
+        <ModelMenu onDone={closePanel} />
       {:else}
         <PermissionPanel onDone={closePanel} />
       {/if}
@@ -853,16 +1017,20 @@
     <CommandMenu
       rows={paletteRows}
       active={paletteActive}
-      title={paletteKind === "at" ? "引用文件" : "指令"}
-      searchable={paletteKind === "at"}
-      query={paletteKind === "at" ? paletteQuery : ""}
+      title={paletteTitle}
+      searchable={paletteKind === "at" || paletteKind === "model"}
+      query={paletteKind === "at" || paletteKind === "model" ? paletteQuery : ""}
+      placeholder={paletteKind === "model" ? "搜索模型" : "搜索"}
       onQuery={setPaletteQuery}
       onSearchKey={onSearchKey}
+      autofocusFilter={paletteKind === "model"}
       loading={paletteLoading}
       error={paletteError}
       onAccept={acceptRow}
       onDrill={drillRow}
-      onHover={(index) => (paletteActive = index)}
+      onHover={(index) => {
+        if (!paletteViaKeys) paletteActive = index;
+      }}
     />
   {/if}
 
@@ -920,8 +1088,9 @@
     border-radius: var(--dsw-radius-lg);
   }
 
+  /* 右侧 chip（模型）的弹窗贴右边，与触发按钮对齐。 */
   .popover-right {
-    left: auto;
     right: 8px;
+    left: auto;
   }
 </style>
